@@ -1,0 +1,9 @@
+# 隐私：个人配置与数据绝不入库
+config.json
+data/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/

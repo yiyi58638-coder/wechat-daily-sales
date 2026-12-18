@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微信任务看板</title>
+<style>
+/* ================= 版式统筹见 docs/DESIGN.md（V1.14.0 起） =================
+   目录：① token 与基础（含顶栏导航）  ② 通栏区（统计条/行动单/焦点/工具栏/筛选条）
+         ③ 组件库（徽标/小方标/空态/通用小件）  ④ 看板三列与详情侧栏
+         ⑤ 复盘视图（筛选/三图/明细三层）  ⑥ 汇报视图  ⑦ 弹层与批量浮条
+         ⑧ 项目管理表单  ⑨ 响应式
+   规矩：改样式先对 DESIGN.md 的表，再动这里的值 */
+
+/* ===== ① token 与基础 ===== */
+:root {
+  --paper:#ffffff; --paper-2:#f7f7f5;   /* 页面底 / 列底·hover 洗色 */
+  --ink:#1d1d1f; --muted:#6e6e73;       /* 主文字+全站唯一强调 / 次要文字（白底 4.7:1 过 AA） */
+  --hairline:#e5e5ea; --hairline-2:#d1d1d6; /* 细线 / 深一档线（控件描边·hover·零基线） */
+  --mono:"Cascadia Mono",Consolas,"Courier New",monospace;  /* 编号·日期·数字专用 */
+  --serif:Georgia,"Times New Roman","Noto Serif SC",SimSun,serif;  /* V1.15.0 大标题专用（编辑部纸感） */
+}
+/* 选中态规则：导航类（vtab/ptab/rp-ptab）= 墨黑加粗 + 2px 墨黑下划线；主操作按钮（阶段cur/保存/归入）= 墨黑实底白字。药丸形全部退役 */
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:"Segoe UI","Microsoft YaHei",sans-serif; background:var(--paper); color:var(--ink); font-variant-numeric:tabular-nums; }
+header { background:var(--paper); color:var(--ink); border-bottom:1px solid var(--hairline); padding:12px 24px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+header h1 { font-family:var(--serif); font-size:17px; font-weight:700; letter-spacing:.05em; }
+header .sub { font-size:12px; color:var(--muted); }
+.views { display:flex; gap:20px; margin-left:16px; }
+.vtab { padding:6px 2px; font-size:13px; color:var(--muted); cursor:pointer; user-select:none; transition:color .15s; }
+.vtab:hover { color:var(--ink); }
+.vtab.cur { color:var(--ink); font-weight:700; box-shadow:inset 0 -2px 0 var(--ink); }
+
+/* ===== ② 通栏区 ===== */
+/* 薄统计条（V1.15.0 KPI 化：数字 17px mono 压阵当全页第一锚点，标签退成 12px 灰） */
+.slimbar { background:var(--paper); border-bottom:1px solid var(--hairline); padding:10px 24px; display:flex; align-items:center; gap:14px; font-size:12px; color:var(--muted); flex-wrap:wrap; }
+.slimbar .mini-ring { position:relative; width:38px; height:38px; flex:0 0 auto; }
+.slimbar .mini-ring svg { transform:rotate(-90deg); display:block; }
+.slimbar .mini-pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:var(--ink); font-family:var(--mono); }
+.slimbar .sl { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+.slimbar .sl b { color:var(--ink); font-size:17px; font-weight:700; font-family:var(--mono); line-height:1; }
+.slimbar .sl i { font-style:normal; color:var(--hairline-2); padding:0 4px; }
+/* 今日行动单：第一重心（01 到期 / 02 停在别人身上≥5天 / 03 我的下一步） */
+.action { background:var(--paper); border-bottom:1px solid var(--hairline); padding:12px 24px; }
+.action .ah { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; }
+.action .ah .t { font-family:var(--serif); font-size:16px; font-weight:700; color:var(--ink); letter-spacing:.05em; }
+.action .ah .d { font-size:11px; color:var(--muted); }
+.agroup { border:1px solid var(--hairline); border-radius:6px; margin-bottom:12px; overflow:hidden; }
+.agroup .gh { display:flex; align-items:center; gap:8px; padding:8px 12px; background:transparent; border-bottom:1px solid var(--hairline); font-size:12.5px; font-weight:600; color:var(--ink); }
+.agroup .gh .no { font-family:var(--mono); font-size:11px; color:var(--ink); border:1px solid var(--hairline-2); border-radius:4px; padding:0 5px; line-height:16px; flex:0 0 auto; }
+.agroup .gh .sub { font-weight:400; font-size:11px; color:var(--muted); }
+.agroup .gh .n { margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--muted); flex:0 0 auto; }
+.pinfo { font-size:11px; color:var(--muted); flex:0 0 auto; text-align:right; }
+.pinfo b { color:var(--ink); }
+.abtn { font-size:11px; color:var(--muted); border:1px solid var(--hairline-2); border-radius:4px; padding:0 8px; flex:0 0 auto; cursor:pointer; user-select:none; line-height:18px; background:var(--paper); transition:color .15s,border-color .15s; }
+.abtn:hover { color:var(--ink); border-color:var(--ink); background:var(--paper-2); }
+/* 今日焦点：四梯队主次清单
+   V1.15.0 挂起信号分级（"正常挂起退灰，异常才跳色"——满屏橙=没有信号）：
+   ≥3 天 muted 小字 · ≥14 天橙加粗 · ≥30 天红加粗 */
+.focus { background:var(--paper); border-bottom:1px solid var(--hairline); padding:12px 24px; }
+.tier { border:1px solid var(--hairline); border-radius:6px; margin-bottom:12px; overflow:hidden; }
+.tier .th { display:flex; align-items:center; gap:8px; padding:8px 12px; background:transparent; border-bottom:1px solid var(--hairline); user-select:none; }
+.tier .th .bar { width:4px; height:14px; border-radius:2px; flex:0 0 auto; }
+.tier .th .t { font-size:13px; font-weight:600; color:var(--ink); letter-spacing:.04em; }
+.tier .th .d { font-size:11px; color:var(--muted); }
+.tier .th .n { margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--muted); flex:0 0 auto; }
+.tier.fold .th { cursor:pointer; }
+.tier.fold .tbody { display:none; }
+.frow { display:flex; align-items:center; gap:8px; padding:9px 12px 9px 16px; border-top:1px solid var(--hairline); font-size:13px; cursor:pointer; }
+.agroup .gh + .frow, .tier .tbody .frow:first-child { border-top:none; } /* 组头自带底线，首行不再双线 */
+.frow:hover { background:var(--paper-2); }
+.frow .fsum { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; font-weight:500; } /* V1.15.0 标题加字重，从灰墙里立出来 */
+.frow .dt { font-size:11.5px; flex:0 0 auto; font-family:var(--mono); min-width:4em; text-align:right; color:var(--muted); } /* 右缘固定列，消灭锯齿 */
+.a3 { color:var(--muted); } .a14 { color:#ea580c; font-weight:600; } .a30 { color:#dc2626; font-weight:700; }
+.fnew { background:#dbeafe; color:#1d4ed8; font-size:11px; padding:1px 6px; border-radius:4px; flex:0 0 auto; }
+/* 误抓/不予处理按钮：V1.15.0 hover 才现身（行尾减负——静态只剩信息，悬停才出操作） */
+.fbtn { font-size:11px; color:var(--muted); border:1px solid var(--hairline-2); border-radius:4px; padding:0 6px; flex:0 0 auto; cursor:pointer; user-select:none; line-height:18px; background:var(--paper); opacity:0; transition:opacity .12s; }
+.frow:hover .fbtn { opacity:1; }
+.fbtn:hover { color:#dc2626; border-color:#fca5a5; background:#fef2f2; }
+.fwrong { font-size:11px; background:#fee2e2; color:#b91c1c; border-radius:4px; padding:1px 6px; flex:0 0 auto; cursor:pointer; user-select:none; }
+.frow.iswrong { opacity:.55; }
+.frow.iswrong .fsum { text-decoration:line-through; }
+.focus .fnote { font-size:11px; color:var(--muted); margin-top:4px; }
+/* 工具栏（V1.13.0 控件统一编辑部风：圆角 4/细线描边/聚焦墨黑） */
+.toolbar { background:var(--paper); border-bottom:1px solid var(--hairline); padding:8px 24px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.toolbar select, .toolbar input { padding:8px 12px; border:1px solid var(--hairline-2); border-radius:4px; font-size:13px; background:var(--paper); transition:border-color .15s; }
+.toolbar select:hover, .toolbar input:hover { border-color:var(--muted); }
+.toolbar select:focus, .toolbar input:focus { outline:none; border-color:var(--ink); }
+.toolbar select { appearance:none; -webkit-appearance:none; padding-right:32px; cursor:pointer;
+  background:var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e6e73' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center; }
+.toolbar input { width:220px; }
+.toolbar .btn { padding:8px 12px; border:1px solid var(--hairline-2); border-radius:4px; font-size:12px; background:var(--paper); cursor:pointer; color:var(--muted); }
+.toolbar .btn.on { background:transparent; color:var(--ink); border-color:var(--ink); font-weight:600; }
+/* 项目筛选条（三级缩进 + 收纳） */
+.ptabs { background:var(--paper); border-bottom:1px solid var(--hairline); padding:8px 24px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.ptab { display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:4px; font-size:12px; color:var(--muted); cursor:pointer; border:1px solid transparent; user-select:none; }
+.ptab:hover { background:var(--paper-2); }
+.ptab.cur { background:transparent; border-color:transparent; box-shadow:inset 0 -2px 0 var(--ink); font-weight:700; color:var(--ink); }
+.ptab .sq { width:8px; height:8px; border-radius:50%; }
+.ptab .n { color:var(--muted); font-size:11px; font-family:var(--mono); }
+.ptab .gear { border:none; background:none; cursor:pointer; font-size:14px; color:var(--muted); padding:2px 6px; }
+.ptab .gear:hover { color:var(--ink); }
+.ptab.ptop { font-weight:600; }
+.ptab.pcat { margin-left:16px; font-size:12.5px; }
+.ptab.psub { margin-left:32px; font-size:12px; opacity:.8; }
+.ptabs-wrap { position:relative; background:var(--paper); border-bottom:1px solid var(--hairline); }
+.ptabs-wrap .ptabs { border-bottom:none; max-height:38px; overflow:hidden; padding-right:130px; }
+body.ptall .ptabs-wrap .ptabs { max-height:none; }
+.pmore { position:absolute; right:24px; top:7px; background:var(--paper); z-index:5; box-shadow:-14px 0 10px -6px var(--paper); }
+
+/* ===== ③ 组件库 ===== */
+/* 类型徽标 V1.13.0 全局浅底深字（色值来自 V1.5.18 CVD PASS 色板；.b-neutral=中性场景） */
+.badge { font-size:11px; padding:1px 6px; border-radius:4px; font-weight:600; }
+.b-bug{background:#fee2e2;color:#b91c1c}.b-requirement{background:#dbeafe;color:#1d4ed8}.b-todo{background:#fef3c7;color:#b45309}.b-discussion{background:#ccfbf1;color:#0f766e}
+.b-neutral{background:var(--paper-2);color:var(--muted)}
+.pri { display:inline-block; width:6px; height:6px; border-radius:50%; background:#dc2626; vertical-align:middle; }
+.tid { font-size:11px; color:var(--muted); font-family:var(--mono); }
+.empty { text-align:center; color:var(--muted); font-size:12px; padding:20px 0; }
+.pen { cursor:pointer; color:var(--muted); font-size:13px; margin-left:6px; user-select:none; }
+.pen:hover { color:var(--ink); }
+.wbtn { margin-left:6px; padding:2px 10px; border:1px solid var(--hairline-2); background:var(--paper); border-radius:4px; font-size:12px; cursor:pointer; color:var(--muted); }
+.wbtn:hover { color:#dc2626; border-color:#fca5a5; }
+
+/* ===== ④ 看板三列与详情侧栏 ===== */
+.board { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; padding:16px 24px; min-height:calc(100vh - 300px); }
+.col { background:var(--paper-2); border-radius:8px; display:flex; flex-direction:column; max-height:calc(100vh - 300px); }
+.col.dragover { outline:2px dashed var(--ink); outline-offset:-4px; }
+.col-h { padding:12px 12px 8px; display:flex; align-items:center; justify-content:space-between; }
+.col-h .t { font-size:14px; font-weight:600; display:flex; align-items:center; gap:8px; letter-spacing:.04em; }
+.dot { width:10px; height:10px; border-radius:50%; }
+.col-h .n { font-family:var(--mono); font-size:12px; color:var(--muted); }
+.cards { overflow-y:auto; padding:0 10px 10px; display:flex; flex-direction:column; gap:10px; }
+.card { background:var(--paper); border-radius:6px; padding:10px 12px; cursor:pointer; border:1px solid var(--hairline); border-left:3px solid transparent; transition:border-color .15s; }
+.card:hover { border-color:var(--hairline-2); }
+.card.other { opacity:.55; }
+.card .r1 { display:flex; align-items:center; gap:6px; margin-bottom:4px; }
+.card .sum { font-size:13px; line-height:1.45; margin-bottom:4px; word-break:break-all; }
+.card .meta { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); }
+.age-hot { color:#ef4444; font-weight:600; }
+.card .ck { display:none; margin-right:4px; cursor:pointer; }
+body.batch .card .ck { display:inline-block; }
+body.batch .card:hover { border-color:var(--ink); }
+body.batch .card.sel { border-color:var(--ink); background:var(--paper-2); }
+/* 不予处理：专属视图里置灰+删除线 */
+.card.wont { opacity:.6; }
+.card.wont .sum { text-decoration:line-through; }
+/* 已完成列默认折叠成一条列头，点击展开 */
+.col.done .cards { display:none; }
+.col.done.exp .cards { display:flex; }
+.col.done > .col-h { cursor:pointer; }
+/* 详情侧栏（V1.13.0：左侧大阴影退役 → 1px 细线边） */
+.detail { position:fixed; top:0; right:-520px; width:500px; height:100vh; background:var(--paper); border-left:1px solid var(--hairline); transition:right .25s; z-index:50; display:flex; flex-direction:column; }
+.detail.open { right:0; }
+.detail .dh { padding:16px 20px 12px; border-bottom:1px solid var(--hairline); }
+.detail .dh .close { float:right; cursor:pointer; font-size:18px; color:var(--muted); background:none; border:none; }
+.detail .dh .close:hover { color:var(--ink); }
+.detail .dh h2 { font-size:15px; line-height:1.5; margin:8px 0 4px; }
+.detail .dh .edit-sum { display:flex; gap:8px; margin:8px 0 4px; align-items:center; }
+.detail .dh .edit-sum input { flex:1; padding:8px; border:1px solid var(--hairline-2); border-radius:4px; font-size:14px; }
+.detail .dh .edit-sum button { padding:8px 12px; border:none; border-radius:4px; font-size:12px; cursor:pointer; }
+.detail .dh .edit-sum .save { background:var(--ink); color:#fff; }
+.detail .dh .edit-sum .cancel { background:var(--paper-2); color:var(--muted); }
+.detail .dh .stage-btns { margin-top:12px; display:flex; gap:8px; }
+.detail .dh .stage-btns button { flex:1; padding:8px 0; border:1px solid var(--hairline-2); background:var(--paper); border-radius:4px; font-size:12px; color:var(--muted); cursor:pointer; }
+.detail .dh .stage-btns button.cur { background:var(--ink); color:#fff; border-color:var(--ink); }
+.detail .dh .stage-btns button.del-task { flex:0 0 auto; padding:8px 14px; border:1px solid #fca5a5; background:var(--paper); color:#ef4444; border-radius:4px; font-size:12px; cursor:pointer; }
+.detail .dh .stage-btns button.del-task:hover { background:#fef2f2; }
+.detail .db { padding:16px 20px; overflow-y:auto; flex:1; }
+.kv { display:grid; grid-template-columns:80px 1fr; gap:8px 12px; font-size:13px; margin-bottom:16px; }
+.kv .k { color:var(--muted); }
+.kv .v b.alert { color:#ef4444; }
+.tl-title { font-size:13px; font-weight:600; margin:16px 0 8px; color:var(--ink); letter-spacing:.04em; }
+.tl { border-left:2px solid var(--hairline); margin-left:6px; padding-left:16px; display:flex; flex-direction:column; gap:12px; }
+.tl .ev { position:relative; }
+.tl .ev::before { content:""; position:absolute; left:-21px; top:5px; width:8px; height:8px; border-radius:50%; background:var(--ink); }
+.tl .ev .who { font-size:12px; color:var(--muted); margin-bottom:2px; }
+.tl .ev .who b { color:var(--ink); }
+.tl .ev .txt { font-size:13px; background:var(--paper-2); border-radius:4px; padding:8px 12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
+/* 详情"下一拍"三格编辑 */
+.plan-edit { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.plan-edit input { padding:4px 8px; border:1px solid var(--hairline-2); border-radius:4px; font-size:12px; }
+.plan-edit input[type=date] { padding:3px 6px; font-family:var(--mono); }
+
+/* ===== ⑤ 复盘视图 ===== */
+#reviewWrap { padding:20px 24px 40px; }
+.rv-bar { border:1px solid var(--hairline); border-radius:8px; padding:12px 16px; background:var(--paper); margin-bottom:16px; }
+.rv-bar .sub { color:var(--muted); font-size:12px; }
+/* 筛选结果 chips：V1.15.0 主计数升格 20px 大数字（全页结论行），BUG 数用数据红强调 */
+.rv-chips { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:8px; }
+.rv-chip { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); background:var(--paper-2); border-radius:4px; padding:3px 8px; }
+.rv-chip i { width:8px; height:8px; border-radius:3px; flex:0 0 auto; }
+.rv-chip b { color:var(--ink); font-weight:600; font-family:var(--mono); }
+.rv-chip.main { background:transparent; color:var(--ink); font-weight:400; align-items:baseline; }
+.rv-chip.main b { color:var(--ink); font-size:20px; font-weight:700; line-height:1; margin-right:2px; }
+.rv-chip.warn b { color:#ef4444; }
+.trend-cap { display:none; } /* V1.12.3 起图例移入卡头 .cap，旧说明条退役但保留类名防外部引用 */
+/* 近14天动态（V1.14.0 起随筛选联动，与月度/类别图同源） */
+.rv-trendcard { background:var(--paper); border:1px solid var(--hairline); border-radius:8px; padding:16px 20px 14px; margin-bottom:16px; }
+.rv-trendcard .cap { display:flex; align-items:center; gap:10px; margin-bottom:16px; font-size:13px; font-weight:600; color:var(--ink); letter-spacing:.04em; flex-wrap:wrap; }
+.rv-trendcard .cap .lg { margin-left:auto; display:flex; gap:12px; font-size:12px; font-weight:400; color:var(--muted); align-items:center; }
+.rv-trendcard .cap .lg .sq { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
+.rv-trendcard .cap .cap-sub { font-size:12px; font-weight:400; color:var(--muted); }
+.trend-wrap { position:relative; padding-top:26px; } /* V1.15.2 柱顶常显数值行，给最高柱的数字留位 */
+.trend-grid { position:absolute; left:0; right:0; top:26px; height:140px; pointer-events:none; } /* V1.15.2 跟随柱区下移（原 8px 错位悬浮） */
+.trend-grid i { position:absolute; left:0; right:0; height:1px; background:var(--hairline); }
+.trend-grid .g0 { background:var(--hairline); } /* 顶部参考线退后，轴线交给底部零基线 */
+.trend { display:flex; align-items:flex-end; gap:4px; height:140px; padding:0 2px; }
+.tbar { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:2px; min-width:0; position:relative; }
+.tbar .b { width:70%; max-width:24px; min-height:2px; }
+.tbar .b-new { background:#3b82f6; border-radius:3px 3px 0 0; }
+.tbar .b-done { background:#22c55e; border-radius:3px 3px 0 0; min-height:0; }
+.tbar .b-new + .b-done { border-radius:0; } /* 叠在新增段下方时贴基线切平：数据端圆角只给堆顶 */
+/* V1.15.2 弃 hover tip：14天图数值常显柱顶（新增蓝/完成绿分色呼应柱色），悬停零弹出层=零遮挡；白底衬穿参考线可读；峰值柱整行加粗代替旧 .pk 标签 */
+.tbar .tv { position:absolute; bottom:calc(100% + 4px); left:50%; transform:translateX(-50%); font-size:10.5px; font-family:var(--mono); white-space:nowrap; line-height:1; background:var(--paper); padding:1px 2px; }
+.tbar .tv .n { color:#3b82f6; }
+.tbar .tv .c { color:#16a34a; }
+.tbar .tv .s { color:var(--hairline-2); padding:0 1px; }
+.tbar.peak .tv { font-weight:700; }
+.trend-axis { display:flex; margin-top:0; padding-top:6px; border-top:1px solid var(--hairline-2); } /* 零基线：贴住柱底、深一档当轴 */
+.trend-axis span { flex:1; font-size:11.5px; color:var(--muted); font-family:var(--mono); }
+/* 明细三层（V1.14.0 重排）：大项块头(唯一完整统计) → 组(类别/功能压平+计数) → 月份小标+行 */
+.rv-proj { background:var(--paper); border:1px solid var(--hairline); border-radius:8px; margin-bottom:20px; overflow:hidden; }
+.rv-ph { display:flex; align-items:center; gap:10px; padding:16px 18px; border-bottom:1px solid var(--hairline); font-family:var(--serif); font-size:16px; font-weight:700; color:var(--ink); letter-spacing:.05em; flex-wrap:wrap; }
+.rv-ph .bar { width:4px; height:16px; border-radius:2px; flex:0 0 auto; }
+.rv-stats { color:var(--muted); font-size:12px; margin-left:auto; }
+.rv-sec { border-top:1px solid var(--hairline); }
+.rv-sec .rv-sh { display:flex; align-items:center; gap:8px; padding:12px 18px 0; font-size:13px; font-weight:600; color:var(--ink); letter-spacing:.04em; }
+.rv-sec .rv-sh .bar { width:3px; height:13px; border-radius:2px; background:var(--hairline-2); flex:0 0 auto; }
+.rv-sec .rv-sh .rv-gn { margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--muted); flex:0 0 auto; }
+.rv-mh { display:flex; gap:10px; align-items:center; padding:12px 18px 8px; font-size:12.5px; color:var(--ink); background:transparent; border-top:1px solid var(--hairline); }
+.rv-mh .mtag { font-weight:600; color:var(--ink); background:transparent; border:1px solid var(--hairline); border-radius:4px; padding:1px 6px; font-size:12px; font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.rv-mh .n { color:var(--ink); font-family:var(--mono); margin-left:auto; }
+.rv-mh .dist { font-weight:400; color:var(--muted); font-size:12px; } /* 汇报季/年月份行的分布说明（复盘侧已收拢块头不用） */
+.rv-row { display:flex; gap:8px; align-items:center; padding:9px 18px; border-top:1px solid var(--hairline); font-size:13px; cursor:pointer; }
+.rv-row:hover { background:var(--paper-2); }
+.rv-row .sum { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.rv-row .dt { color:var(--muted); font-size:11.5px; flex:0 0 auto; min-width:12.5em; text-align:right; } /* 右缘固定列对齐 */
+.rv-row .dt b { font-weight:400; } /* V1.15.0 耗时分级：常规不抢戏，>14 橙 / >30 红才加粗跳出 */
+.rv-row .dt b.slow { color:#ea580c; font-weight:600; }
+.rv-row .dt b.very-slow { color:#dc2626; font-weight:700; }
+.rv-empty { text-align:center; color:var(--muted); padding:40px 0; font-size:13px; }
+/* 复盘可视化（零依赖，色板已过 validate_palette：类型4色 CVD PASS；阶段为 ordinal 单蓝深浅） */
+.rv-chart { background:var(--paper); border:1px solid var(--hairline); border-radius:8px; margin-bottom:16px; padding:16px 20px 14px; display:flex; gap:0; min-width:0; }
+.rv-panel { min-width:0; }
+.rv-panel#rvTrend { flex:1.3; padding-right:24px; }
+.rv-panel#rvCats { flex:1; padding-left:24px; border-left:1px solid var(--hairline); }
+.rv-chart .ch-h { display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; color:var(--ink); letter-spacing:.04em; margin-bottom:16px; flex-wrap:wrap; }
+.rv-chart .lg { display:flex; gap:12px; font-size:12px; font-weight:400; color:var(--muted); margin-left:auto; align-items:center; }
+.rv-chart .lg span { white-space:nowrap; display:inline-flex; align-items:center; }
+.rv-chart .lg i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:4px; }
+/* 全局跟随 tip（V1.15.1）：mouseover 委托 [data-tip]，mousemove 跟鼠标，屏幕边缘自动翻转 */
+#gtip { display:none; position:fixed; background:var(--ink); color:#fff; font-size:11.5px; line-height:1.5; padding:5px 9px; border-radius:4px; white-space:nowrap; z-index:99; pointer-events:none; max-width:340px; white-space:normal; }
+/* 月度堆叠柱（V1.15.0 加大：高 160/柱宽 32/隙 24，"数据瘦画布胖"纠偏；rv-ymax 汇报年报图共用） */
+.rv-ymax { position:absolute; top:-2px; right:0; font-size:10.5px; color:var(--muted); font-family:var(--mono); }
+.rv-twrap { position:relative; height:160px; }
+.rv-grid { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-evenly; pointer-events:none; }
+.rv-grid i { height:1px; background:var(--hairline); }
+.rv-grid i:last-child { background:var(--hairline-2); } /* 零基线：网格退后、底线深一档当轴（年报图共用） */
+.rv-tcols { position:relative; display:flex; align-items:flex-end; gap:24px; height:100%; padding:0 4px; }
+.rv-tcols.spread .rv-tcol { flex:1; }
+.rv-tcols.spread { gap:16px; }
+.rv-tcol { display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; position:relative; }
+.rv-tcol .stack { display:flex; flex-direction:column; gap:2px; width:32px; }
+.rv-tcol .seg { min-height:2px; }
+.rv-tcol .stack .seg:first-child { border-radius:3px 3px 0 0; }
+.rv-tcol .tval { font-size:12.5px; color:var(--ink); margin-bottom:4px; font-weight:700; font-family:var(--mono); }
+.rv-tcol .tlab { position:absolute; top:calc(100% + 8px); left:50%; transform:translateX(-50%); font-size:11.5px; color:var(--muted); white-space:nowrap; }
+.rv-chart .ch-body { margin-bottom:20px; }
+/* 类别三段条（浅灰底轨让未分层段有形，数值列带占比） */
+.rv-crows { display:flex; flex-direction:column; gap:12px; }
+.rv-crow { display:flex; align-items:center; gap:10px; position:relative; }
+.rv-crow .clab { flex:0 0 84px; font-size:12px; color:var(--muted); text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rv-crow .cbar { flex:1; display:flex; gap:2px; height:16px; min-width:0; background:var(--paper-2); border-radius:4px; overflow:hidden; }
+.rv-crow .cbar i { display:block; min-width:0; }
+.rv-crow .cbar i:first-child { border-radius:0; } /* 零点端切平，圆角只给数据端（右端） */
+.rv-crow .cbar i:last-child { border-radius:0 4px 4px 0; }
+.rv-crow .cval { flex:0 0 52px; font-size:12.5px; color:var(--ink); font-weight:600; font-family:var(--mono); }
+.rv-crow .cpct { display:block; font-size:11px; color:var(--muted); font-weight:400; }
+
+/* ===== ⑥ 汇报视图（周/月/季/年四周期 + 期导航） ===== */
+#reportWrap { padding:16px 24px 32px; }
+.rp-ptab { padding:4px 2px; margin-right:16px; font-size:12px; color:var(--muted); cursor:pointer; user-select:none; }
+.rp-ptab:hover { color:var(--ink); }
+.rp-ptab.cur { color:var(--ink); font-weight:700; box-shadow:inset 0 -2px 0 var(--ink); }
+.rp-nav { display:flex; align-items:center; gap:8px; margin-left:auto; }
+.rp-nbtn { padding:4px 8px; border:1px solid var(--hairline); border-radius:4px; font-size:12px; background:var(--paper); color:var(--muted); cursor:pointer; }
+.rp-nbtn:hover:not(:disabled) { color:var(--ink); border-color:var(--ink); background:var(--paper-2); }
+.rp-nbtn:disabled { opacity:.35; cursor:default; }
+.rp-title { font-size:13px; font-weight:600; color:var(--ink); min-width:150px; text-align:center; font-family:var(--mono); }
+/* 本期分析（V1.11.0）：标签 + 客观陈述行 */
+.rp-ana .rp-arow { display:flex; gap:10px; padding:8px 16px; border-top:1px solid var(--hairline); font-size:13px; color:var(--ink); line-height:1.65; }
+.rp-ana .rp-arow:first-of-type { border-top:none; }
+.rp-atag { flex:0 0 64px; font-size:11px; font-weight:600; color:var(--muted); background:transparent; border:1px solid var(--hairline); border-radius:4px; height:20px; line-height:20px; text-align:center; margin-top:3px; }
+.rp-ana .rp-note { color:var(--muted); font-size:12px; }
+.rp-ana b { color:var(--ink); }
+
+/* ===== ⑦ 弹层与批量浮条（V1.13.0：去阴影改细线描边） ===== */
+.pmodal-mask { position:fixed; inset:0; background:rgba(29,29,31,.35); z-index:80; display:none; }
+.pmodal-mask.open { display:block; }
+.pmodal { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--paper); border:1px solid var(--hairline); border-radius:8px; padding:20px; width:400px; max-height:70vh; overflow-y:auto; z-index:81; display:none; }
+.pmodal.open { display:block; }
+.pmodal h3 { font-size:14px; margin-bottom:12px; letter-spacing:.05em; }
+.pmodal .prow { display:flex; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--hairline); font-size:13px; }
+.pmodal .prow input[type=text] { flex:1; padding:4px 8px; border:1px solid var(--hairline-2); border-radius:4px; font-size:12px; }
+.pmodal .prow input[type=color] { width:28px; height:24px; padding:0; border:none; background:none; cursor:pointer; }
+.pmodal .prow .op { border:none; background:none; cursor:pointer; font-size:12px; color:var(--ink); text-decoration:underline; text-underline-offset:3px; padding:2px 4px; }
+.pmodal .prow .op.del { color:#ef4444; }
+.pmodal .prow .op.arc { color:var(--muted); }
+.pmodal .padd { display:flex; gap:8px; margin-top:12px; }
+.pmodal .padd input { flex:1; padding:8px 10px; border:1px solid var(--hairline-2); border-radius:4px; font-size:13px; }
+.pmodal .padd button { padding:8px 14px; border:none; border-radius:4px; background:var(--ink); color:#fff; font-size:12px; cursor:pointer; }
+.pmodal .hint { font-size:11px; color:var(--muted); margin-top:12px; }
+.pmodal .arc-h { font-size:12px; color:var(--muted); margin:16px 0 4px; cursor:pointer; user-select:none; }
+.pmodal .arc-h:hover { color:var(--ink); }
+.pmodal .prow.archived { opacity:.6; background:var(--paper-2); }
+.pmodal .prow.archived input[type=text], .pmodal .prow.archived input[type=color] { pointer-events:none; }
+.dmodal-mask { position:fixed; inset:0; background:rgba(29,29,31,.35); z-index:82; display:none; }
+.dmodal-mask.open { display:block; }
+.dmodal { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--paper); border:1px solid var(--hairline); border-radius:8px; padding:16px 20px; width:320px; z-index:83; display:none; }
+.dmodal.open { display:block; }
+.dmodal h3 { font-size:14px; margin-bottom:12px; }
+.dmodal input[type=date] { width:100%; padding:8px; border:1px solid var(--hairline-2); border-radius:4px; font-size:14px; font-family:var(--mono); }
+.dmodal .drow { display:flex; gap:8px; margin-top:16px; justify-content:flex-end; }
+.dmodal .drow button { padding:8px 16px; border:none; border-radius:4px; font-size:13px; cursor:pointer; }
+.dmodal .drow .save { background:var(--ink); color:#fff; }
+.dmodal .drow .cancel { background:var(--paper-2); color:var(--muted); }
+/* 批量归类浮条（V1.13.0：黑条退役 → 白底+细线顶边；选中态墨黑） */
+.batchbar { position:fixed; bottom:0; left:0; right:0; background:var(--paper); border-top:1px solid var(--hairline); color:var(--ink); padding:12px 24px; display:none; align-items:center; gap:12px; z-index:60; }
+.batchbar.open { display:flex; }
+.batchbar select { padding:6px 8px; border-radius:4px; border:1px solid var(--hairline-2); font-size:12px; }
+.batchbar button { padding:8px 14px; border-radius:4px; border:none; font-size:12px; cursor:pointer; }
+.batchbar .go { background:var(--ink); color:#fff; }
+.batchbar .quit { background:var(--paper-2); color:var(--muted); }
+.batchbar .cnt { font-size:12px; color:var(--muted); font-family:var(--mono); }
+
+/* ===== ⑧ 项目管理表单 ===== */
+.prow .indent { color:var(--muted); font-size:13px; flex:0 0 auto; width:14px; text-align:center; }
+.prow .pmove { padding:4px 8px; border:1px solid var(--hairline-2); border-radius:4px; font-size:12px; background:var(--paper); max-width:150px; }
+.padd select { padding:8px 10px; border:1px solid var(--hairline-2); border-radius:4px; font-size:13px; background:var(--paper); }
+
+/* ===== ⑨ 响应式 ===== */
+@media (max-width:1100px){ .rv-chart{flex-direction:column;} .rv-panel#rvTrend{padding-right:0;} .rv-panel#rvCats{padding-left:0;border-left:none;padding-top:16px;} }
+@media (max-width:1100px){ .board{grid-template-columns:1fr;} .col{max-height:none;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>微信任务看板</h1>
+  <nav class="views">
+    <span class="vtab cur" data-v="board" onclick="setView('board')">任务看板</span>
+    <span class="vtab" data-v="review" onclick="setView('review')">复盘分析</span>
+    <span class="vtab" data-v="report" onclick="setView('report')">汇报</span>
+  </nav>
+  <span class="sub" id="subTitle">数据来源：工作微信白名单会话</span>
+  <div style="flex:1"></div>
+  <span class="sub" id="lastSync"></span>
+</header>
+
+<!-- 薄统计条（V1.7.0：一行小字，首屏让给行动单） -->
+<div class="slimbar">
+  <div class="mini-ring">
+    <svg width="38" height="38" viewBox="0 0 38 38">
+      <circle cx="19" cy="19" r="15" fill="none" stroke="#e5e5ea" stroke-width="4.5"/>
+      <circle id="miniArc" cx="19" cy="19" r="15" fill="none" stroke="#22c55e" stroke-width="4.5"
+              stroke-linecap="round" stroke-dasharray="94.25" stroke-dashoffset="94.25"/>
+    </svg>
+    <span class="mini-pct" id="miniPct">0</span>
+  </div>
+  <span class="sl" id="slimStats">加载中…</span>
+</div>
+
+<!-- 今日行动单：第一重心——今天真正要动的事 -->
+<div class="action" id="actionWrap"></div>
+
+<!-- 今日焦点：按主次四梯队自动排序，不受下方筛选影响 -->
+<div class="focus" id="focusWrap"></div>
+
+<!-- 复盘分析视图：已完成按 项目 × 月份 归类（V1.12.3 视觉改版） -->
+<div id="reviewWrap" style="display:none">
+  <div class="toolbar rv-bar">
+    <select id="rProj"></select>
+    <select id="rYear"></select>
+    <select id="rType">
+      <option value="">全部类型</option>
+      <option value="requirement">需求</option>
+      <option value="bug">BUG</option>
+      <option value="todo">待办</option>
+      <option value="discussion">讨论</option>
+    </select>
+    <span class="rv-chips" id="rChips"></span>
+  </div>
+  <div class="rv-trendcard">
+    <div class="cap">
+      <span>近 14 天动态</span>
+      <span class="cap-sub" id="trendSub"></span>
+      <span class="lg"><span><span class="sq" style="background:#3b82f6"></span>新增</span><span><span class="sq" style="background:#22c55e"></span>完成</span></span>
+    </div>
+    <div class="trend-wrap">
+      <div class="trend-grid" id="trendGrid"></div>
+      <div class="trend" id="trend"></div>
+      <div class="trend-axis" id="trendAxis"></div>
+    </div>
+  </div>
+  <div class="rv-chart" id="rvCharts">
+    <div class="rv-panel" id="rvTrend"></div>
+    <div class="rv-panel" id="rvCats"></div>
+  </div>
+  <div id="reviewBody"></div>
+</div>
+
+<!-- 汇报视图（V1.10.0）：周/月/季/年四周期，前端本地聚合（口径对齐 report.py generate_weekly） -->
+<div id="reportWrap" style="display:none">
+  <div class="toolbar rv-bar">
+    <span class="rp-ptab cur" data-p="week" onclick="setRPeriod('week')">周报</span>
+    <span class="rp-ptab" data-p="month" onclick="setRPeriod('month')">月报</span>
+    <span class="rp-ptab" data-p="quarter" onclick="setRPeriod('quarter')">季报</span>
+    <span class="rp-ptab" data-p="year" onclick="setRPeriod('year')">年报</span>
+    <span class="rp-nav">
+      <button class="rp-nbtn" id="rpPrev" onclick="rpShift(-1)">‹ 上一期</button>
+      <span class="rp-title" id="rpTitle"></span>
+      <button class="rp-nbtn" id="rpNext" onclick="rpShift(1)">下一期 ›</button>
+      <button class="rp-nbtn" id="rpNow" onclick="rpGoNow()">回到本期</button>
+    </span>
+    <span class="sub" id="rpTotal"></span>
+  </div>
+  <div id="rpAna"></div>
+  <div id="rpChart"></div>
+  <div id="rpBody"></div>
+  <div id="rpPlan"></div>
+</div>
+
+<div class="toolbar">
+  <select id="fScope">
+    <option value="mine">我的事项</option>
+    <option value="other">其他团队</option>
+    <option value="all">全部</option>
+    <option value="wontdo">不予处理</option>
+  </select>
+  <select id="fType">
+    <option value="">全部类型</option>
+    <option value="bug">BUG</option>
+    <option value="requirement">需求</option>
+    <option value="todo">待办</option>
+    <option value="discussion">讨论</option>
+  </select>
+  <input id="fSearch" placeholder="搜索摘要 / 提出人 / #编号">
+  <button class="btn" id="btnBatch" onclick="toggleBatch()">批量归类</button>
+</div>
+<div class="ptabs-wrap">
+  <div class="ptabs" id="ptabs"></div>
+  <span class="ptab pmore" id="pmoreBtn" style="display:none" onclick="ptMore()">更多筛选 ▾</span>
+</div>
+<div class="board">
+  <div class="col" data-stage="doing"><div class="col-h"><span class="t"><span class="dot" style="background:#3b82f6"></span>进行中</span><span class="n" id="nDoing">0</span></div><div class="cards" id="cDoing"></div></div>
+  <div class="col" data-stage="todo"><div class="col-h"><span class="t"><span class="dot" style="background:#f59e0b"></span>未开始</span><span class="n" id="nTodo">0</span></div><div class="cards" id="cTodo"></div></div>
+  <div class="col done" data-stage="done"><div class="col-h" onclick="toggleDoneCol(this.parentNode)" title="点击展开/收起"><span class="t"><span class="dot" style="background:#22c55e"></span>已完成 <span id="doneArrow" style="color:var(--muted);font-size:11px">▸</span></span><span class="n" id="nDone">0</span></div><div class="cards" id="cDone"></div></div>
+</div>
+<div class="detail" id="detail">
+  <div class="dh">
+    <button class="close" onclick="closeDetail()">✕</button><span id="dBadges"></span><h2 id="dSummary"></h2>
+    <div class="stage-btns">
+      <button onclick="setStage('todo')">未开始</button>
+      <button onclick="setStage('doing')">进行中</button>
+      <button onclick="setStage('done')">已完成</button>
+      <button class="del-task" onclick="delTask()">删除</button>
+    </div>
+  </div>
+  <div class="db" id="dBody"></div>
+</div>
+
+<!-- 项目管理弹层 -->
+<div class="pmodal-mask" id="pmask" onclick="closePModal()"></div>
+<div class="pmodal" id="pmodal">
+  <h3>项目管理</h3>
+  <div id="prows"></div>
+  <div class="padd">
+    <input id="pNewName" placeholder="新子项目名，如：楼盘-实勘 / 新房-报备">
+    <select id="pNewParent" title="归属"></select>
+    <button onclick="addProject()">新增</button>
+  </div>
+  <div class="hint">「归」= 结束归档：项目完结后收起不碍眼，任务证据保留、可随时恢复。「删」= 彻底删除，任务回到未分类。</div>
+</div>
+
+<!-- 完结日期弹层：默认当天，可改实际完结日期 -->
+<div class="dmodal-mask" id="dmask" onclick="closeDModal()"></div>
+<div class="dmodal" id="dmodal">
+  <h3 id="dmodalTitle">选择完结日期</h3>
+  <input type="date" id="dDateInput">
+  <div class="drow">
+    <button class="cancel" onclick="closeDModal()">取消</button>
+    <button class="save" onclick="submitDoneDate()">确认</button>
+  </div>
+</div>
+
+<!-- 批量归类浮条 -->
+<div class="batchbar" id="batchbar">
+  <span class="cnt" id="bCnt">已选 0 条</span>
+  <select id="bProj"></select>
+  <button class="go" onclick="batchAssign()">归入</button>
+  <button class="quit" onclick="toggleBatch(false)">退出</button>
+</div>
+<div id="gtip"></div>
+<script>
+let TASKS = [], PROJECTS = [], ATTITUDES = [], CUR_ID = null, CUR_PROJ = "all", BATCH = false, SEL = new Set();
+const TYPE_ZH = {bug:"BUG", requirement:"需求", todo:"待办", discussion:"讨论"};
+const today = new Date().toISOString().slice(0,10);
+function days(d){ return Math.max(0, Math.round((new Date(today)-new Date(d))/864e5)); }
+function esc(s){ return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); } /* V1.15.1 加引号转义：data-tip 属性安全 */
+function isArchived(pid){ return PROJECTS.some(p=>String(p.id)===String(pid) && p.archived); }
+/* 三级项目：大项(parent_id=null) → 类别 → 功能项目。descendants(id)=自身+全部后代（递归） */
+function descendants(pid){
+  const out = [pid];
+  PROJECTS.filter(p=>String(p.parent_id)===String(pid)).forEach(c=>out.push(...descendants(c.id)));
+  return out;
+}
+function projDepth(p){ let d=1, c=p; while(c && c.parent_id!=null){ d++; c = PROJECTS.find(x=>String(x.id)===String(c.parent_id)) || null; } return d; }
+function childProjs(pid){ return PROJECTS.filter(p=>String(p.parent_id)===String(pid)); }
+function inProjFilter(t, cur){ // cur: all / none / top:N(含全部后代) / 具体项目id
+  if(cur==="none") return t.project_id==null;
+  if(String(cur).startsWith("top:")) return descendants(+String(cur).slice(4)).some(i=>String(t.project_id)===String(i));
+  if(cur==="all") return true;
+  return String(t.project_id)===String(cur);
+}
+
+/* ===== V1.15.1 全局跟随 tip：mouseover 委托 [data-tip]，mousemove 跟鼠标，屏幕边缘翻转 ===== */
+const gtip = document.getElementById("gtip");
+document.addEventListener("mouseover", e => {
+  const host = e.target.closest("[data-tip]");
+  gtip.innerHTML = host ? host.dataset.tip : "";
+  gtip.style.display = host ? "block" : "none";
+});
+document.addEventListener("mousemove", e => {
+  if(gtip.style.display !== "block") return;
+  let x = e.clientX + 14, y = e.clientY + 16;
+  if(x + gtip.offsetWidth > innerWidth - 8) x = e.clientX - gtip.offsetWidth - 10;
+  if(y + gtip.offsetHeight > innerHeight - 8) y = e.clientY - gtip.offsetHeight - 10;
+  gtip.style.left = Math.max(4, x) + "px"; gtip.style.top = Math.max(4, y) + "px";
+});
+
+async function load(){
+  TASKS = await (await fetch("/api/tasks")).json();
+  PROJECTS = await (await fetch("/api/projects")).json();
+  ATTITUDES = await (await fetch("/api/attitudes")).json();
+  render();
+  renderOverview();
+  renderActions();
+  renderFocus();
+  renderPtabs();
+  buildReviewOptions();
+  renderTrend();   // V1.14.0：移到选项构建后——随筛选口径取数需要下拉框已填充
+  if(VIEW==="review") renderReview();
+  if(VIEW==="report") renderReport();
+  lastSync.textContent = "更新于 " + new Date().toTimeString().slice(0,5);
+}
+
+/* ===== 复盘分析：已完结任务按 项目 × 月份 归类，评估各项目每月各类型功能的更新情况 ===== */
+let VIEW = "board";
+function setView(v){
+  VIEW = v;
+  document.querySelectorAll(".vtab").forEach(x=>x.classList.toggle("cur", x.dataset.v===v));
+  const rv = document.getElementById("reviewWrap");
+  if(v==="review"){ rv.style.display = ""; renderReview(); }
+  else { rv.style.display = "none"; }
+  const rp = document.getElementById("reportWrap");
+  if(v==="report"){ rp.style.display = ""; renderReport(); }
+  else { rp.style.display = "none"; }
+  document.querySelectorAll(".slimbar,.action,.focus,.toolbar:not(.rv-bar),.ptabs-wrap,.board").forEach(el=>el.style.display = v==="board" ? "" : "none");
+}
+function rvDoneDate(t){ return t.done_date || (t.updated_at||"").slice(0,10); }
+function rvDur(t){ const d = rvDoneDate(t); return d ? Math.max(0, Math.round((new Date(d)-new Date(t.first_seen))/864e5)) : 0; }
+function buildReviewOptions(){
+  const done = TASKS.filter(t=>t.status==="done");
+  const years = [...new Set(done.map(t=>rvDoneDate(t).slice(0,4)).filter(Boolean))].sort().reverse();
+  const kp = rProj.value || "all", ky = rYear.value || "all";
+  const tops = PROJECTS.filter(p=>p.parent_id==null);
+  rProj.innerHTML = `<option value="all">全部项目</option>`
+    + tops.map(t=>{
+      const cats = childProjs(t.id);
+      let inner = `<option value="top:${t.id}">${esc(t.name)}（全部）</option>`;
+      cats.forEach(c=>{
+        inner += childProjs(c.id).length
+          ? `<option value="top:${c.id}">　${esc(c.name)}（含功能）</option>`
+            + childProjs(c.id).filter(s=>!s.archived).map(s=>`<option value="${s.id}">　　· ${esc(s.name)}</option>`).join("")
+          : `<option value="${String(c.id)}">　${esc(c.name)}${c.archived?"（已归档）":""}</option>`;
+      });
+      return `<optgroup label="${esc(t.name)}">${inner}</optgroup>`;
+    }).join("")
+    + `<option value="none">未分类</option>`;
+  rYear.innerHTML = `<option value="all">全部时间</option>` + years.map(y=>`<option>${y}</option>`).join("");
+  const okP = kp==="all"||kp==="none"||String(kp).startsWith("top:")||PROJECTS.some(p=>String(p.id)===kp);
+  rProj.value = okP ? kp : "all";
+  rYear.value = (ky==="all"||years.includes(ky)) ? ky : "all";
+}
+/* V1.14.0：三图+明细共用同一筛选口径 rvFilteredDone()——近14天图不再另搞全库口径（同页同口径原则，见 DESIGN.md 第7节） */
+function rvFilteredDone(){
+  const pv = rProj.value, yv = rYear.value, tv = rType.value;
+  return TASKS.filter(t=>{
+    if(t.status!=="done") return false;
+    const d = rvDoneDate(t); if(!d) return false;
+    if(yv!=="all" && d.slice(0,4)!==yv) return false;
+    if(tv && t.type!==tv) return false;
+    if(!inProjFilter(t, pv)) return false;
+    return true;
+  });
+}
+function renderReview(){
+  renderTrend();  // 筛选口径联动刷新近14天图
+  const pv = rProj.value, yv = rYear.value, tv = rType.value;
+  const done = rvFilteredDone();
+  const dist = arr => { const c = {}; arr.forEach(t=>c[t.type]=(c[t.type]||0)+1); return c; };
+  const distStr = c => ["requirement","bug","todo","discussion"].filter(k=>c[k]).map(k=>`${TYPE_ZH[k]} ${c[k]}`).join(" · ") || "0 条";
+  const avgDur = arr => arr.length ? (arr.reduce((s,t)=>s+rvDur(t),0)/arr.length).toFixed(1) : "0";
+  const TYPE_COLOR = {requirement:"#3b82f6", bug:"#ef4444", todo:"#f59e0b", discussion:"#0d9488"};
+  const ST = {test:"#60a5fa", prod:"#1d4ed8", other:"#cbd5e1"};
+  const dc = dist(done);
+  rChips.innerHTML = done.length
+    ? `<span class="rv-chip main"><b>${done.length}</b>&nbsp;条</span>`
+      + ["requirement","bug","todo","discussion"].filter(k=>dc[k]).map(k=>`<span class="rv-chip${k==="bug"?" warn":""}"><i style="background:${TYPE_COLOR[k]}"></i>${TYPE_ZH[k]} <b>${dc[k]}</b></span>`).join("")
+      + `<span class="rv-chip">平均 <b>${avgDur(done)}</b>&nbsp;天</span>`
+    : "";
+
+  /* ==== 可视化（色板过 validate_palette：类型4色 CVD PASS；测试服→线上为 ordinal 单蓝深浅；TYPE_COLOR/ST 已前移供摘要 chips 复用） ==== */
+  // 任务所属阶段：项目（含祖先）名以 -测试服 / -线上 结尾
+  const stageCache = new Map();
+  const stageOf = t => {
+    if(stageCache.has(t.id)) return stageCache.get(t.id);
+    const p = PROJECTS.find(x=>String(x.id)===String(t.project_id));
+    const s = !p ? "other"
+      : topPathOf(p).some(x=>x.name.endsWith("-测试服")) ? "test"
+      : topPathOf(p).some(x=>x.name.endsWith("-线上")) ? "prod" : "other";
+    stageCache.set(t.id, s);
+    return s;
+  };
+  // 图1：月度完成趋势（按类型堆叠柱，段间2px白隙；≤6 个月柱顶全标，>6 只标峰值月）
+  const byMonth = new Map();
+  done.forEach(t=>{ const m = rvDoneDate(t).slice(0,7); if(!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(t); });
+  const months = [...byMonth.keys()].sort();
+  const maxM = Math.max(1, ...months.map(m=>byMonth.get(m).length));
+  const TH = 128;
+  const STACK_ORDER = ["requirement","bug","todo","discussion"];  // 需求贴底，红不压基线
+  rvTrend.innerHTML = months.length ? `
+    <div class="ch-h">月度完成趋势<span class="lg">${STACK_ORDER.map(k=>`<span><i style="background:${TYPE_COLOR[k]}"></i>${TYPE_ZH[k]}</span>`).join("")}</span></div>
+    <div class="ch-body"><div class="rv-twrap">
+      <div class="rv-grid"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="rv-tcols${months.length>6?" spread":""}">${months.map((m,mi)=>{
+      const list = byMonth.get(m);
+      const segs = STACK_ORDER.map(k=>{
+        const c = list.filter(t=>t.type===k).length;
+        return c ? `<div class="seg" style="height:${Math.max(2, Math.round(c/maxM*TH))}px;background:${TYPE_COLOR[k]}"></div>` : "";
+      }).join("");
+      const tip = `${m} 共 ${list.length} 条<br>` + STACK_ORDER.map(k=>{
+        const c = list.filter(t=>t.type===k).length; return c ? `${TYPE_ZH[k]} ${c}` : "";
+      }).filter(Boolean).join(" · ");
+      const tval = (months.length<=6 || list.length===maxM) ? `<span class="tval">${list.length}</span>` : "";
+      const mlab = mi===0 ? `${m.slice(0,4)}年${parseInt(m.slice(5))}月` : `${parseInt(m.slice(5))}月`;
+      return `<div class="rv-tcol" data-tip="${tip}">${tval}<div class="stack">${segs}</div><span class="tlab">${mlab}</span></div>`;
+    }).join("")}</div></div></div>` : '<div class="rv-empty">无数据</div>';
+  // 图2：类别分布（当前筛选的下一层；每条并排三段：测试服/线上/未分层）
+  let dims = [];
+  if(pv==="all") dims = PROJECTS.filter(p=>p.parent_id==null).map(p=>({label:p.name, ids:descendants(p.id), nulls:false}));
+  else if(pv==="none") dims = [{label:"未分类", ids:[], nulls:true}];
+  if(pv==="all" && done.some(t=>t.project_id==null)) dims.push({label:"未分类", ids:[], nulls:true});
+  else if(String(pv).startsWith("top:")){
+    const tp = PROJECTS.find(p=>String(p.id)===String(pv.slice(4)));
+    const kids = tp ? childProjs(tp.id) : [];
+    dims = kids.length ? kids.map(c=>({label:c.name, ids:descendants(c.id)})) : (tp ? [{label:tp.name, ids:descendants(tp.id)}] : []);
+  } else {
+    const tp = PROJECTS.find(p=>String(p.id)===String(pv));
+    if(tp) dims = [{label:tp.name, ids:[tp.id]}];
+  }
+  const rows = dims.map(d=>{
+    const ts = done.filter(t=>d.nulls ? t.project_id==null : d.ids.some(i=>String(t.project_id)===String(i)));
+    return {label:d.label, n:ts.length,
+      test:ts.filter(t=>stageOf(t)==="test").length,
+      prod:ts.filter(t=>stageOf(t)==="prod").length,
+      other:ts.filter(t=>stageOf(t)==="other").length};
+  }).filter(r=>r.n>0).sort((a,b)=>b.n-a.n);
+  const maxV = Math.max(1, ...rows.map(r=>r.n));
+  rvCats.innerHTML = rows.length ? `
+    <div class="ch-h">类别分布<span class="lg"><span><i style="background:${ST.test}"></i>测试服</span><span><i style="background:${ST.prod}"></i>线上</span><span><i style="background:${ST.other}"></i>未分层</span></span></div>
+    <div class="rv-crows">${rows.map(r=>`
+      <div class="rv-crow" data-tip="${esc(r.label)} 共 ${r.n} 条 · 测试服 ${r.test} / 线上 ${r.prod}${r.other?` / 未分层 ${r.other}`:""}">
+        <span class="clab" title="${esc(r.label)}">${esc(r.label)}</span>
+        <div class="cbar">
+          ${r.test?`<i style="width:${Math.max(2, r.test/maxV*100)}%;background:${ST.test}"></i>`:""}
+          ${r.prod?`<i style="width:${Math.max(2, r.prod/maxV*100)}%;background:${ST.prod}"></i>`:""}
+          ${r.other?`<i style="width:${Math.max(2, r.other/maxV*100)}%;background:${ST.other}"></i>`:""}
+        </div>
+        <span class="cval">${r.n}<span class="cpct">${done.length?Math.round(r.n/done.length*100):0}%</span></span>
+      </div>`).join("")}</div>` : '<div class="rv-empty">无数据</div>';
+  const monthsHtml = list => {   // V1.14.0 月份小标瘦身：只留 mtag + 计数（分布/平均/当天闭环收拢到块头）
+    const months = new Map();
+    list.forEach(t=>{ const m = rvDoneDate(t).slice(0,7); if(!months.has(m)) months.set(m, []); months.get(m).push(t); });
+    return [...months.keys()].sort().reverse().map(m=>{
+      const ml = months.get(m).sort((a,b)=>rvDoneDate(b).localeCompare(rvDoneDate(a)));
+      return `<div class="rv-mh"><span class="mtag">${m}</span><span class="n">${ml.length} 条</span></div>`
+        + ml.map(t=>`<div class="rv-row" onclick="showDetail(${t.id})">
+            <span class="badge b-${t.type}">${TYPE_ZH[t.type]||t.type}</span><span class="tid">#${t.id}</span>
+            <span class="sum">${esc(t.summary)}</span>
+            <span class="dt">${rvDoneDate(t).slice(5)} 完成 · 耗时 <b class="${rvDur(t)>30?"very-slow":rvDur(t)>14?"slow":""}">${rvDur(t)}</b> 天</span>
+          </div>`).join("");
+    }).join("");
+  };
+  // V1.14.0 明细重排：五层压三层——大项块头(唯一完整统计) → 组(类别/功能/直挂压平+计数) → 月份小标+行
+  const sameDayN = list => list.filter(t=>t.first_seen===rvDoneDate(t)).length;
+  const blocks = [];
+  PROJECTS.filter(p=>p.parent_id==null).forEach(t=>{
+    const ids = descendants(t.id);
+    const ts = done.filter(x=>ids.some(i=>String(x.project_id)===String(i)));
+    if(!ts.length) return;
+    const groups = [];
+    const inG = new Set();
+    const grab = (name, color, list) => { groups.push({name, color, list}); list.forEach(x=>inG.add(x.id)); };
+    const direct = ts.filter(x=>String(x.project_id)===String(t.id));
+    if(direct.length) grab(`${t.name}（直挂）`, t.color, direct);
+    childProjs(t.id).forEach(c=>{
+      const cDirect = ts.filter(x=>String(x.project_id)===String(c.id));
+      if(cDirect.length) grab(`${c.name}（直挂）`, c.color, cDirect);
+      childProjs(c.id).forEach(s=>{
+        const st = ts.filter(x=>String(x.project_id)===String(s.id));
+        if(st.length) grab(`${c.name} / ${s.name}`, s.color, st);
+      });
+    });
+    const rest = ts.filter(x=>!inG.has(x.id));  // 脏数据兜底：层级超出三层的孤儿归"其他"
+    if(rest.length) grab("其他", "#cbd5e1", rest);
+    blocks.push({top:t, ts, groups});
+  });
+  const nocls = done.filter(t=>t.project_id==null);
+  const headStats = list => `${list.length} 条 · ${distStr(dist(list))} · 平均 ${avgDur(list)} 天 · 当天闭环 ${sameDayN(list)}/${list.length}`;
+  const html = blocks.map(b=>{
+    const ms = [...new Set(b.ts.map(t=>rvDoneDate(t).slice(0,7)))].sort().reverse();
+    const span = ms.length>1 ? `${ms[ms.length-1]} ~ ${ms[0]}` : (ms[0]||"");
+    return `<div class="rv-proj"><div class="rv-ph"><span class="bar" style="background:${b.top.color}"></span>${esc(b.top.name)}
+      <span class="rv-stats">${headStats(b.ts)} · ${span}</span></div>`
+      + b.groups.map(g=>`<div class="rv-sec"><div class="rv-sh"><span class="bar" style="background:${g.color}"></span>${esc(g.name)}<span class="rv-gn">${g.list.length}</span></div>
+        ${monthsHtml(g.list)}</div>`).join("") + `</div>`;
+  }).join("") + (nocls.length ? `
+    <div class="rv-proj"><div class="rv-ph"><span class="bar" style="background:#cbd5e1"></span>未分类
+      <span class="rv-stats">${headStats(nocls)}</span></div>
+      ${monthsHtml(nocls)}</div>` : "");
+  reviewBody.innerHTML = html || '<div class="rv-empty">暂无符合条件的已完结任务</div>';
+}
+[rProj,rYear,rType].forEach(el=>el.addEventListener("change", renderReview));
+window.addEventListener("hashchange", ()=>{ if(location.hash==="#review" && VIEW!=="review") setView("review"); rpApplyHash(); });
+
+/* ===== 汇报视图（V1.10.0）：周/月/季/年四周期，纯前端本地聚合；口径复刻 report.py generate_weekly ===== */
+let RP = { period:"week", anchor:null };
+function rpIncl(t){ return t.related && !t.wrong && !t.wontdo; }
+function rpRootOf(t){ // 大项=项目树根；无项目→「其他」块
+  if(t.project_id==null) return null;
+  const p = PROJECTS.find(x=>String(x.id)===String(t.project_id));
+  const path = p ? topPathOf(p) : [];
+  return path.length ? path[0] : null;
+}
+/* 日期算术一律本地构造 + padStart，不用 toISOString（UTC+8 会偏一天） */
+function rpFmt(y,m,d){ return y+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0"); }
+function rpBounds(period, dateStr){
+  const [y,m,d] = dateStr.split("-").map(Number);
+  if(period==="week"){
+    const dt = new Date(y, m-1, d - (new Date(y,m-1,d).getDay()+6)%7); // 周一
+    const sun = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()+6);
+    return { start: rpFmt(dt.getFullYear(), dt.getMonth()+1, dt.getDate()),
+             end: rpFmt(sun.getFullYear(), sun.getMonth()+1, sun.getDate()) };
+  }
+  if(period==="month") return { start: rpFmt(y,m,1), end: rpFmt(y,m,new Date(y,m,0).getDate()) };
+  if(period==="quarter"){ const qm = Math.floor((m-1)/3)*3+1;
+    return { start: rpFmt(y,qm,1), end: rpFmt(y,qm+2,new Date(y,qm+2,0).getDate()) }; }
+  return { start: y+"-01-01", end: y+"-12-31" };
+}
+function rpNowAnchor(period){ return rpBounds(period, today).start; }
+function rpFirstAnchor(period){ // 首期=库内最早 first_seen 所在期（动态算，不硬编码）
+  const fs = TASKS.filter(rpIncl).map(t=>(t.first_seen||"").slice(0,10)).filter(Boolean).sort()[0];
+  return rpBounds(period, fs || today).start;
+}
+function rpClamp(a){
+  const first = rpFirstAnchor(RP.period), now = rpNowAnchor(RP.period);
+  return a < first ? first : a > now ? now : a;
+}
+function rpTitleText(period, anchor){
+  const [y,m] = anchor.split("-").map(Number);
+  if(period==="week"){ const b = rpBounds("week", anchor); return b.start+" ~ "+b.end; }
+  if(period==="month") return y+"年"+m+"月";
+  if(period==="quarter") return y+"年Q"+(Math.floor((m-1)/3)+1);
+  return y+"年度";
+}
+function rpGo(a){ RP.anchor = rpClamp(a); renderReport(); }
+function rpShiftDate(anchor, period, dir){ // 期首日期按粒度平移一期
+  const [y,m,d] = anchor.split("-").map(Number);
+  const dt = period==="week" ? new Date(y,m-1,d+dir*7)
+    : period==="month" ? new Date(y,m-1+dir,1)
+    : period==="quarter" ? new Date(y,m-1+dir*3,1) : new Date(y+dir,0,1);
+  return rpFmt(dt.getFullYear(), dt.getMonth()+1, dt.getDate());
+}
+function rpShift(dir){ rpGo(rpBounds(RP.period, rpShiftDate(RP.anchor, RP.period, dir)).start); }
+function setRPeriod(p){
+  RP.period = p;
+  document.querySelectorAll(".rp-ptab").forEach(x=>x.classList.toggle("cur", x.dataset.p===p));
+  rpGo(rpBounds(p, RP.anchor || today).start); // 旧 anchor 落到新粒度期首，翻期位置感延续
+}
+function rpGoNow(){ rpGo(rpNowAnchor(RP.period)); }
+function rpOpenNote(t){
+  if(t.next_action) return "（下一步："+esc(t.next_action)+"）";
+  if(t.waiting_on && t.waiting_on!=="我") return "（等 "+esc(t.waiting_on)+"）";
+  return "（最后提及 "+(t.last_seen||"").slice(0,10)+"）";
+}
+function rpRowDone(t){
+  return '<div class="rv-row" onclick="showDetail('+t.id+')">'
+    + '<span class="badge b-'+t.type+'">'+(TYPE_ZH[t.type]||t.type)+'</span><span class="tid">#'+t.id+'</span>'
+    + '<span class="sum">'+esc(t.summary)+'</span>'
+    + '<span class="dt">'+rvDoneDate(t).slice(5)+' 完成 · 耗时 <b class="'+(rvDur(t)>30?"very-slow":rvDur(t)>14?"slow":"")+'">'+rvDur(t)+'</b> 天</span></div>';
+}
+function rpRowOpen(t){
+  return '<div class="rv-row" onclick="showDetail('+t.id+')">'
+    + '<span class="badge b-'+t.type+'">'+(TYPE_ZH[t.type]||t.type)+'</span><span class="tid">#'+t.id+'</span>'
+    + '<span class="sum">'+esc(t.summary)+' <span style="color:var(--muted)">'+rpOpenNote(t)+'</span></span></div>';
+}
+function rpDistStr(arr){
+  return ["requirement","bug","todo","discussion"].filter(k=>arr.some(t=>t.type===k))
+    .map(k=>TYPE_ZH[k]+arr.filter(t=>t.type===k).length).join(" · ") || "0 条";
+}
+function rpAvgDur(arr){ return arr.length ? (arr.reduce((s,t)=>s+rvDur(t),0)/arr.length).toFixed(1) : "0"; }
+/* 大项分块：周/月=✔/◐两节；季/年（withMonths）=按月分组完成清单+块尾◐节 */
+function rpBlocksHtml(done, open, withMonths){
+  const roots = PROJECTS.filter(p=>p.parent_id==null).sort((a,b)=>(a.sort||0)-(b.sort||0)||a.id-b.id);
+  const gid = t => { const r = rpRootOf(t); return r ? String(r.id) : "_none"; };
+  const byRoot = new Map();
+  [...done, ...open].forEach(t=>{ const k = gid(t);
+    if(!byRoot.has(k)) byRoot.set(k, {done:[], open:[]});
+    (t.status==="done" ? byRoot.get(k).done : byRoot.get(k).open).push(t); });
+  const ks = roots.map(r=>String(r.id)).filter(k=>byRoot.has(k));
+  if(byRoot.has("_none")) ks.push("_none"); // 「其他」永远最后
+  if(!ks.length) return '<div class="rv-empty">本期无完成事项</div>';
+  return ks.map(k=>{
+    const r = roots.find(x=>String(x.id)===k), g = byRoot.get(k);
+    let inner = "";
+    if(withMonths){
+      const months = new Map();
+      g.done.forEach(t=>{ const m = rvDoneDate(t).slice(0,7);
+        if(!months.has(m)) months.set(m, []); months.get(m).push(t); });
+      inner = [...months.keys()].sort().reverse().map(m=>{
+        const ml = months.get(m).sort((a,b)=>rvDoneDate(b).localeCompare(rvDoneDate(a)));
+        // V1.14.1 月份行对齐区块头语法：mtag 方标 + 分布说明（季/年块头无分布故保留）+ 右侧 mono 计数
+        return '<div class="rv-mh"><span class="mtag">'+m+'</span><span class="dist">'+rpDistStr(ml)+'</span><span class="n">'+ml.length+' 条</span></div>'
+          + ml.map(rpRowDone).join("");
+      }).join("");
+    } else {
+      inner = '<div class="rv-sec"><div class="rv-sh"><span class="bar"></span>✔ 完成<span class="rv-gn">'+g.done.length+'</span></div>'+g.done.map(rpRowDone).join("")+'</div>';
+    }
+    if(g.open.length) inner += '<div class="rv-sec"><div class="rv-sh"><span class="bar"></span>◐ 进行中<span class="rv-gn">'+g.open.length+'</span></div>'+g.open.map(rpRowOpen).join("")+'</div>';
+    return '<div class="rv-proj"><div class="rv-ph"><span class="bar" style="background:'+(r?r.color:"#cbd5e1")+'"></span>'+esc(r?r.name:"其他")+''
+      + '<span class="rv-stats">完成 '+g.done.length+' · 进行中 '+g.open.length+'</span></div>'+inner+'</div>';
+  }).join("");
+}
+/* 年报图：固定 12 根月度类型堆叠柱（无数据月渲染 0 值柱，年末自然完整） */
+function rpYearChart(done){
+  const COLOR = {requirement:"#3b82f6", bug:"#ef4444", todo:"#f59e0b", discussion:"#0d9488"};
+  const ORDER = ["requirement","bug","todo","discussion"]; // 需求贴底，红不压基线
+  const y = RP.anchor.slice(0,4);
+  const byMonth = new Map();
+  done.forEach(t=>{ const m = rvDoneDate(t).slice(0,7);
+    if(!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(t); });
+  const months = Array.from({length:12}, (_,i)=> y+"-"+String(i+1).padStart(2,"0"));
+  const maxM = Math.max(1, ...months.map(m=>(byMonth.get(m)||[]).length));
+  const TH = 128;
+  return '<div class="rv-chart"><div class="rv-panel" style="flex:1;padding-right:8px">'
+    + '<div class="ch-h">'+y+' 年度月度完成趋势<span class="lg">'+ORDER.map(k=>'<span><i style="background:'+COLOR[k]+'"></i>'+TYPE_ZH[k]+'</span>').join("")+'</span></div>'
+    + '<div class="ch-body"><div class="rv-twrap"><span class="rv-ymax">'+maxM+'</span>'
+    + '<div class="rv-grid"><i></i><i></i><i></i><i></i><i></i></div>'
+    + '<div class="rv-tcols spread">'+months.map(m=>{
+        const list = byMonth.get(m)||[];
+        const segs = ORDER.map(k=>{ const c = list.filter(t=>t.type===k).length;
+          return c ? '<div class="seg" style="height:'+Math.max(2, Math.round(c/maxM*TH))+'px;background:'+COLOR[k]+'"></div>' : ""; }).join("");
+        const tip = m+' 共 '+list.length+' 条'+(list.length ? "<br>"+ORDER.map(k=>{ const c = list.filter(t=>t.type===k).length; return c?TYPE_ZH[k]+" "+c:""; }).filter(Boolean).join(" · ") : "");
+        return '<div class="rv-tcol" data-tip="'+tip+'"><span class="tval">'+(list.length||"")+'</span><div class="stack">'+segs+'</div><span class="tlab">'+(+m.slice(5))+'月</span></div>';
+      }).join("")+'</div></div></div></div></div>';
+}
+/* 本期分析（V1.11.0）：重心/类型/环比/卡点/滞留/闭环/沟通观察——全部规则计算，客观可对账 */
+function rpAnaHtml(b, done, open, newTasks){
+  const rows = [];
+  const rootName = t => { const r = rpRootOf(t); return r ? r.name : "其他"; };
+  if(done.length){ // 1. 问题重心（完成的系统权重）
+    const cnt = {};
+    done.forEach(t=>{ const n = rootName(t); cnt[n] = (cnt[n]||0)+1; });
+    const tops = Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+    let s = `本期完成 <b>${done.length}</b> 条，<b>${tops[0][0]}</b> ${tops[0][1]} 条占 ${Math.round(tops[0][1]/done.length*100)}%`;
+    if(tops[1]) s += `，其次 ${tops[1][0]} ${tops[1][1]} 条`;
+    rows.push(["重心", s + "，为问题最集中的方向"]);
+  }
+  if(newTasks.length && (RP.period==="week"||RP.period==="month")){ // 新增压力分布
+    const cnt = {};
+    newTasks.forEach(t=>{ const n = rootName(t); cnt[n] = (cnt[n]||0)+1; });
+    const tops = Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+    if(tops.length>1) rows.push(["新增", `本期新增 ${newTasks.length} 条，集中在 ${tops.slice(0,2).map(x=>x[0]+" "+x[1]+" 条").join("、")}`]);
+  }
+  const pb = rpBounds(RP.period, rpShiftDate(RP.anchor, RP.period, -1)); // 上期区间
+  const pin = s => s && s >= pb.start && s <= pb.end;
+  const prevDone = TASKS.filter(t=> t.status==="done" && rpIncl(t) && pin(rvDoneDate(t)));
+  if(done.length){ // 2. 类型结构与 BUG 率（带上期对比）
+    const bugN = done.filter(t=>t.type==="bug").length;
+    let s = `需求 ${done.filter(t=>t.type==="requirement").length} · BUG ${bugN} · 待办 ${done.filter(t=>t.type==="todo").length} · 讨论 ${done.filter(t=>t.type==="discussion").length}，BUG 率 ${Math.round(bugN/done.length*100)}%`;
+    if(prevDone.length) s += `（上期 ${Math.round(prevDone.filter(t=>t.type==="bug").length/prevDone.length*100)}%）`;
+    rows.push(["类型结构", s]);
+  }
+  if(done.length || prevDone.length){ // 3. 环比（本期未结束标注至今累计）
+    const prevNew = TASKS.filter(t=> rpIncl(t) && pin((t.first_seen||"").slice(0,10))).length;
+    const dd = done.length - prevDone.length, nd = newTasks.length - prevNew;
+    let s = `完成较上期 ${dd>=0?"+":""}${dd}` + (prevDone.length?`（${prevDone.length}→${done.length}）`:"") + `，新增较上期 ${nd>=0?"+":""}${nd}`;
+    if(RP.anchor===rpNowAnchor(RP.period) && today < b.end) s += `<span class="rp-note">（本周期尚未结束，为至今累计）</span>`;
+    rows.push(["环比", s]);
+  }
+  if(open.length){ // 4. 依赖卡点（等谁聚合+最长等待）
+    const w = {};
+    open.forEach(t=>{ const k = t.waiting_on || "未注明";
+      if(!w[k]) w[k] = {n:0, max:0};
+      w[k].n++; w[k].max = Math.max(w[k].max, days(t.first_seen)); });
+    const parts = Object.entries(w).sort((a,b)=>b[1].n-a[1].n)
+      .map(([k,v])=>`${k==="我"?"待我处理":"等 "+k} ${v.n} 条` + (v.max?`（最长已等 ${v.max} 天）`:""));
+    rows.push(["卡点", `进行中 ${open.length} 条：${parts.join("、")}`]);
+  }
+  const stale = open.filter(t=>days(t.first_seen)>=14); // 5. 滞留预警
+  rows.push(["滞留", stale.length
+    ? stale.map(t=>`#${t.id}（${esc(rootName(t))}）已 ${days(t.first_seen)} 天`).join("、") + "，建议决策推进或放手"
+    : "无 ≥14 天滞留事项"]);
+  if(done.length){ // 6. 闭环质量
+    const sameDay = done.filter(t=>t.first_seen===rvDoneDate(t)).length;
+    const slow = done.filter(t=>rvDur(t)>14).length;
+    rows.push(["闭环质量", `当天闭环 ${sameDay}/${done.length}（${Math.round(sameDay/done.length*100)}%），平均 ${rpAvgDur(done)} 天` + (slow?`，超 14 天完成 ${slow} 条`:"")]);
+  }
+  const atts = (ATTITUDES||[]).filter(a=>a.date>=b.start && a.date<=b.end); // 7. 沟通观察（态度表按人聚合，取最新一条）
+  if(atts.length){
+    const byP = {};
+    atts.forEach(a=>{ if(!byP[a.person]) byP[a.person] = {n:0, last:a}; byP[a.person].n++; byP[a.person].last = a; });
+    let ps = Object.values(byP).sort((a,b)=>b.n-a.n);
+    if(ps.length>5) ps = ps.slice(0,5); // 年度等长周期只列沟通最多的 5 人
+    rows.push(["沟通观察", `本期 ${atts.length} 人次：` + ps.map(p=>`<b>${esc(p.last.person)}</b>（${p.n} 次）${esc((p.last.their_attitude||"").slice(0,40))}`).join("；")]);
+  }
+  return rows.length ? `<div class="rv-proj rp-ana"><div class="rv-ph"><b>本期分析</b><span class="rv-stats">规则计算 · 客观口径 · 数字与清单可对账</span></div>`
+    + rows.map(r=>`<div class="rp-arow"><span class="rp-atag">${r[0]}</span><span>${r[1]}</span></div>`).join("") + "</div>" : "";
+}
+function renderReport(){
+  if(!TASKS.length){ rpTitle.textContent = ""; rpTotal.textContent = "加载中…"; return; }
+  if(!RP.anchor) RP.anchor = rpNowAnchor(RP.period);
+  const b = rpBounds(RP.period, RP.anchor);
+  const inRange = s => s && s >= b.start && s <= b.end;
+  const done = TASKS.filter(t=> t.status==="done" && rpIncl(t) && inRange(rvDoneDate(t)))
+    .sort((x,y)=> rvDoneDate(x).localeCompare(rvDoneDate(y)) || x.id-y.id);
+  const open = TASKS.filter(t=> t.status==="open" && rpIncl(t) && (t.project_id==null || !isArchived(t.project_id)))
+    .sort((x,y)=> x.id-y.id); // 活任务快照不随期变（口径同 CLI 周报）
+  const newTasks = TASKS.filter(t=> rpIncl(t) && inRange((t.first_seen||"").slice(0,10)));
+  const newN = newTasks.length;
+  rpTitle.textContent = rpTitleText(RP.period, RP.anchor);
+  let stat = "新增 "+newN+" · 完成 "+done.length+" · 进行中 "+open.length;
+  if(RP.period!=="week" && done.length) stat += " · "+rpDistStr(done);
+  if((RP.period==="quarter"||RP.period==="year") && done.length) stat += " · 平均 "+rpAvgDur(done)+" 天";
+  rpTotal.textContent = stat;
+  const first = rpFirstAnchor(RP.period), now = rpNowAnchor(RP.period);
+  rpPrev.disabled = RP.anchor <= first;
+  rpNext.disabled = RP.anchor >= now;
+  rpAna.innerHTML = rpAnaHtml(b, done, open, newTasks);
+  if(RP.period==="year"){ rpChart.innerHTML = rpYearChart(done); rpBody.innerHTML = rpBlocksHtml(done, [], true); }
+  else if(RP.period==="quarter"){ rpChart.innerHTML = ""; rpBody.innerHTML = rpBlocksHtml(done, open, true); }
+  else { rpChart.innerHTML = ""; rpBody.innerHTML = rpBlocksHtml(done, open, false); }
+  if(RP.period==="week" || RP.period==="month"){ // 下期计划=带下一步或等别人的活任务（口径同 CLI 周报）
+    const plan = open.filter(t=> t.next_action || (t.waiting_on && t.waiting_on!=="我"));
+    rpPlan.innerHTML = plan.length ? '<div class="rv-proj"><div class="rv-ph"><span class="bar" style="background:#d1d1d6"></span>'+(RP.period==="week"?"下周计划":"下月计划")+'<span class="rv-stats">'+plan.length+' 条</span></div>'
+      + plan.map(t=>'<div class="rv-row" onclick="showDetail('+t.id+')"><span class="tid">#'+t.id+'</span><span class="sum">'+esc(t.summary)+'</span>'
+        + '<span class="dt">'+(t.next_action ? "下一步："+esc(t.next_action) : "等 "+esc(t.waiting_on))+'</span></div>').join("")+'</div>' : "";
+  } else rpPlan.innerHTML = "";
+}
+function rpApplyHash(){ // #report 直达；#report-month/-quarter/-year 先切周期
+  const h = location.hash;
+  if(h!=="#report" && !h.startsWith("#report-")) return;
+  const suf = h.slice(8);
+  if(["month","quarter","year"].includes(suf)) setRPeriod(suf);
+  if(VIEW!=="report") setView("report");
+}
+
+function render(){
+  const scope = fScope.value, type = fType.value, kw = fSearch.value.trim().toLowerCase();
+  const fit = t => {
+    if(scope==="wontdo"){ if(!t.wontdo) return false; }
+    else {
+      if(scope==="mine" && !t.related) return false;
+      if(scope==="other" && t.related) return false;
+      if(t.wontdo) return false;  // 不予处理的只在专属视图显示
+    }
+    if(type && t.type!==type) return false;
+    if(kw && !(t.summary+" "+(t.proposer||"")+" #"+t.id).toLowerCase().includes(kw)) return false;
+    if(!inProjFilter(t, CUR_PROJ)) return false;
+    return true;
+  };
+  const groups = {doing:[], todo:[], done:[]};
+  TASKS.filter(fit).forEach(t => groups[t.stage==="done"?"done":(t.stage==="doing"?"doing":"todo")].push(t));
+  const put = (id, arr) => {
+    const el = document.getElementById(id);
+    el.innerHTML = arr.length ? arr.map(cardHTML).join("") : '<div class="empty">无</div>';
+    el.querySelectorAll(".card").forEach(c=>{
+      c.onclick = e => {
+        if(BATCH){
+          if(e.target.classList.contains("ck")) return;
+          const tid = +c.dataset.id;
+          SEL.has(tid) ? SEL.delete(tid) : SEL.add(tid);
+          c.classList.toggle("sel", SEL.has(tid));
+          const ck = c.querySelector(".ck"); if(ck) ck.checked = SEL.has(tid);
+          bCnt.textContent = "已选 " + SEL.size + " 条";
+          return;
+        }
+        showDetail(+c.dataset.id);
+      };
+      c.ondragstart = e => { e.dataTransfer.setData("id", c.dataset.id); };
+      const ck = c.querySelector(".ck");
+      if(ck) ck.onclick = e => {
+        e.stopPropagation();
+        const tid = +c.dataset.id;
+        ck.checked ? SEL.add(tid) : SEL.delete(tid);
+        c.classList.toggle("sel", SEL.has(tid));
+        bCnt.textContent = "已选 " + SEL.size + " 条";
+      };
+      if(BATCH) c.classList.toggle("sel", SEL.has(+c.dataset.id));
+    });
+  };
+  put("cDoing", groups.doing); put("cTodo", groups.todo); put("cDone", groups.done);
+  nDoing.textContent = groups.doing.length; nTodo.textContent = groups.todo.length; nDone.textContent = groups.done.length;
+}
+
+/* ===== 项目筛选条（三级：大项 → 类别 → 功能项目）===== */
+function renderPtabs(){
+  const mine = TASKS.filter(t=>t.related);
+  const cntIn = ids => mine.filter(t=>ids.some(i=>String(t.project_id)===String(i))).length;
+  const unclassified = mine.filter(t=>t.project_id==null).length;
+  let html = `<span class="ptab${CUR_PROJ==="all"?" cur":""}" onclick="setProj('all')">全部 <span class="n">${mine.length}</span></span>`;
+  if(unclassified) html += `<span class="ptab${CUR_PROJ==="none"?" cur":""}" onclick="setProj('none')">未分类 <span class="n">${unclassified}</span></span>`;
+  const tab = (p, cls, val, label, cnt) =>
+    `<span class="ptab ${cls}${CUR_PROJ===val?" cur":""}" onclick="setProj('${val}')">`
+    + `<span class="sq" style="background:${p.color}"></span>${label} <span class="n">${cnt}</span></span>`;
+  PROJECTS.filter(p=>p.parent_id==null).forEach(t=>{
+    html += tab(t, "ptop", "top:"+t.id, esc(t.name), cntIn(descendants(t.id)));
+    childProjs(t.id).filter(c=>!c.archived).forEach(c=>{
+      const kids = childProjs(c.id);
+      if(kids.length) html += tab(c, "pcat", "top:"+c.id, esc(c.name), cntIn(descendants(c.id)));
+      else html += tab(c, "pcat", String(c.id), esc(c.name), cntIn([c.id]));
+      kids.filter(s=>!s.archived).forEach(s=>{
+        html += tab(s, "psub", String(s.id), "· "+esc(s.name), cntIn([s.id]));
+      });
+    });
+  });
+  html += `<button class="gear" title="管理项目" onclick="openPModal()">⚙</button>`;
+  ptabs.innerHTML = html;
+  // 标签超过一行时才显示"更多筛选"
+  requestAnimationFrame(()=>{ pmoreBtn.style.display = ptabs.scrollHeight > 42 ? "" : "none"; });
+}
+function ptMore(){
+  document.body.classList.toggle("ptall");
+  pmoreBtn.textContent = document.body.classList.contains("ptall") ? "收起筛选 ▴" : "更多筛选 ▾";
+}
+function setProj(pid){ CUR_PROJ = String(pid); renderPtabs(); render(); }
+
+/* ===== 薄统计条（始终统计"我的事项"，不受筛选影响；V1.7.0 压成一行，趋势移入复盘）===== */
+function renderOverview(){
+  const mine = TASKS.filter(t=>t.related);
+  const open = mine.filter(t=>t.stage!=="done" && !t.wontdo);  // 不予处理的不占未完结口径
+  const done = mine.filter(t=>t.stage==="done");
+  const pct = (done.length+open.length) ? Math.round(done.length/(done.length+open.length)*100) : 0;
+  const C = 2*Math.PI*15;
+  miniArc.style.strokeDashoffset = C*(1-pct/100);
+  miniArc.style.stroke = pct===100 ? "#22c55e" : pct>=50 ? "#0ea5e9" : "#f59e0b";
+  miniPct.textContent = pct;
+  const isToday = d => (d||"").slice(0,10)===today;
+  slimStats.innerHTML =
+    `完成率 <b>${pct}%</b><i>·</i>进行中 <b>${mine.filter(t=>t.stage==="doing").length}</b>` +
+    `<i>·</i>未开始 <b>${mine.filter(t=>t.stage==="todo").length}</b>` +
+    `<i>·</i>已完成 <b style="color:#22c55e">${done.length}</b>` +
+    `<i>·</i>待处理 BUG <b style="color:${open.some(t=>t.type==="bug")?"#ef4444":"var(--ink)"}">${open.filter(t=>t.type==="bug").length}</b>` +
+    `<i>·</i>挂≥14天 <b style="color:${open.some(t=>days(t.first_seen)>=14)?"#ea580c":"var(--ink)"}">${open.filter(t=>days(t.first_seen)>=14).length}</b>` +
+    `<i>·</i>今日 <b style="color:#22c55e">+${mine.filter(t=>isToday(t.first_seen)).length} / ✓${mine.filter(t=>t.status==="done" && isToday(t.done_date)).length}</b>`;
+}
+/* ===== 近14天动态（新增/完成双段柱；V1.12.3 加参考线/日期轴/峰值直接标注）===== */
+function renderTrend(){
+  const pool = rvFilteredDone();  // V1.14.0：与月度/类别图同源，随筛选联动（原为全库我的事项口径）
+  const days14 = [];
+  for(let i=13;i>=0;i--){
+    const d = new Date(Date.now()-i*864e5).toISOString().slice(0,10);
+    days14.push({d, n: pool.filter(t=>(t.first_seen||"").slice(0,10)===d).length,
+                    c: pool.filter(t=>(t.done_date||"")===d).length});
+  }
+  const maxv = Math.max(2, ...days14.map(x=>x.n+x.c)); /* V1.15.2 修堆叠溢出：双段柱（新增叠完成）高度归一化须按总量，原按单段 max(n,c) 致最高柱顶破 140px 柱区盖住数值 */
+  const TH = 140; // 与 .trend/.trend-grid 高度一致（V1.15.0 加高）
+  trendSub.textContent = "随上方筛选联动";
+  trendGrid.innerHTML = `<i class="g0"></i><i style="top:50%"></i>`;
+  // 峰值标注：总量（新增+完成）最高的一天，标总量数字；并列只标最早那天
+  const totals = days14.map(x=>x.n+x.c);
+  const pkT = Math.max(...totals);
+  const pkI = pkT>0 ? totals.indexOf(pkT) : -1;
+  const h = v => v ? Math.max(2, Math.round(v/maxv*(TH-2))) : 0;
+  trend.innerHTML = days14.map((x,i)=>`
+    <div class="tbar${i===pkI?" peak":""}">
+      ${(x.n>0||x.c>0) ? `<span class="tv"><span class="n">${x.n}</span><span class="s">/</span><span class="c">${x.c}</span></span>`:""}
+      ${x.n>0 ? `<div class="b b-new" style="height:${h(x.n)}px"></div>`:""}
+      ${x.c>0 ? `<div class="b b-done" style="height:${h(x.c)}px"></div>`:""}
+    </div>`).join("");
+  trendAxis.innerHTML = days14.map((x,i)=>`<span>${(i%2===0||i===13)?x.d.slice(5):""}</span>`).join("");
+}
+
+/* ===== 今日行动单（V1.7.0 第一重心）：⏰今天到期 / 💤停在别人身上≥5天 / ✋我的下一步 ===== */
+let SNOOZE_ID = null;
+function renderActions(){
+  const pool = TASKS.filter(t=>t.related && t.stage!=="done" && !t.wontdo && !t.wrong);
+  // ⏰ 该看的日子到了（含逾期，最急在前）
+  const due = pool.filter(t=>t.due_date && t.due_date<=today)
+                  .sort((a,b)=>a.due_date.localeCompare(b.due_date));
+  const inDue = new Set(due.map(t=>t.id));
+  // 💤 停在别人身上：距上次催办（或最近提及）≥5 天没动静
+  const staleBase = t => t.last_nudge || t.last_seen;
+  const stale = pool.filter(t=>!inDue.has(t.id) && t.waiting_on && t.waiting_on!=="我"
+                     && days(staleBase(t))>=5)
+                    .sort((a,b)=>days(staleBase(b))-days(staleBase(a)));
+  const inStale = new Set(stale.map(t=>t.id));
+  // ✋ 我的下一步：等的是我（或没人可等）且定了动作
+  const mineNext = pool.filter(t=>!inDue.has(t.id) && !inStale.has(t.id)
+                       && (!t.waiting_on || t.waiting_on==="我") && t.next_action);
+  const planTag = t => t.due_date
+    ? `<span class="pinfo">等 <b>${esc(t.waiting_on||"—")}</b> · <span class="${t.due_date<today?"a30":""}">${t.due_date<today?"逾期":"该看"}${t.due_date.slice(5)}</span></span>`
+    : `<span class="pinfo">等 <b>${esc(t.waiting_on||"—")}</b></span>`;
+  const row = (t, extra, btns) => `<div class="frow" onclick="showDetail(${t.id})">
+      <span class="badge b-${t.type}">${TYPE_ZH[t.type]||t.type}</span><span class="tid">#${t.id}</span>
+      <span class="fsum" title="${esc(t.summary)}">${esc(t.summary)}</span>${extra}${btns}</div>`;
+  const poke = t => `<span class="abtn" title="记一笔：今天去催过了" onclick="nudgeTask(${t.id},event)">戳</span>`
+    + `<span class="abtn put" title="顺延几天再看" onclick="openSnooze(${t.id},event)">延</span>`
+    + `<span class="abtn put" title="不予处理：事真但不跟了" onclick="markWontdo(${t.id},true,event)">放</span>`;
+  const doIt = t => `<span class="abtn" title="做完收工" onclick="doneTask(${t.id},event)">完</span>`
+    + `<span class="abtn put" title="顺延几天再看" onclick="openSnooze(${t.id},event)">延</span>`;
+  const group = (icon, t, sub, list, rowFn) => list.length ? `
+    <div class="agroup"><div class="gh"><span class="no">${icon}</span><span>${t}</span><span class="sub">${sub}</span><span class="n">${list.length}</span></div>
+    ${list.map(rowFn).join("")}</div>` : "";
+  const html =
+    `<div class="ah"><span class="t">今日行动单</span><span class="d">今天真正要动的事——到期该看 · 停在别人身上的该戳或放手 · 我说好要做的（数据来自任务"下一拍"，详情页可改）</span></div>`
+    + group("01", "今天到期", "该看的日子到了，逾期的标红", due,
+        t=>row(t, planTag(t), (t.waiting_on==="我") ? doIt(t) : poke(t)))
+    + group("02", "停在别人身上", "≥5 天没动静：戳一下 / 放手 / 再等等", stale,
+        t=>row(t, `<span class="pinfo">等 <b>${esc(t.waiting_on)}</b> · ${days(staleBase(t))}天没动${t.last_nudge?`（上次戳 ${t.last_nudge.slice(5)}）`:""}</span>`, poke(t)))
+    + group("03", "我的下一步", "说好我来动手的", mineNext,
+        t=>row(t, `<span class="pinfo">${esc(t.next_action)}</span>`, doIt(t)));
+  actionWrap.innerHTML = html || `<div class="empty" style="padding:14px 0">今天没有到点的事 🎉<br><span style="font-size:11px">任务带上「等谁 / 该看日」后会自动出现在这里（详情页 ✎ 可手动设置）</span></div>`;
+}
+async function nudgeTask(id, ev){
+  if(ev) ev.stopPropagation();
+  await fetch(`/api/task/${id}/plan`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({nudge:true})});
+  await load();
+  if(detail.classList.contains("open") && CUR_ID) showDetail(CUR_ID);
+}
+function openSnooze(id, ev){
+  if(ev) ev.stopPropagation();
+  const t = TASKS.find(x=>x.id===id);
+  SNOOZE_ID = id;
+  openDModal((t && t.due_date) || today, "顺延到哪天再看？");
+}
+function doneTask(id, ev){
+  if(ev) ev.stopPropagation();
+  CUR_ID = id;
+  openDModal(today, "选择完结日期（默认今天）");
+}
+
+/* ===== 今日焦点：四梯队主次排序 =====
+   一·我的BUG（可能阻塞别人）→ 二·挂起≥14天该决策 → 三·我的其余未完结 → 四·别人的动态（默认收起）
+   规则不重叠：先进一梯队就不再进后面的；各梯队内按挂起天数降序；不受筛选影响 */
+let T4OPEN = false;
+function renderFocus(){
+  const open = TASKS.filter(t=>t.stage!=="done" && !t.wontdo);  // 不予处理的已决策，不再进行动清单
+  const dd = t => days(t.first_seen);
+  const t1 = open.filter(t=>t.related && t.type==="bug");
+  const t2 = open.filter(t=>!t1.includes(t) && dd(t)>=14);
+  const t3 = open.filter(t=>t.related && !t1.includes(t) && !t2.includes(t));
+  const t4 = open.filter(t=>!t1.includes(t) && !t2.includes(t) && !t3.includes(t));
+  const byAge = (a,b)=>dd(b)-dd(a);
+  [t1,t2,t3,t4].forEach(x=>x.sort(byAge));
+  const ageTag = t => { const d=dd(t); return d>=3 ? `<span class="dt ${d>=30?"a30":d>=14?"a14":"a3"}">挂${d}天</span>` : ""; };  // V1.7.0 与泳道卡统一 ≥3 起标
+  const newTag = t => (t.first_seen||"").slice(0,10)===today ? `<span class="fnew">今日新增</span>` : "";
+  // 误抓标记入口：所有"别人的"条目（related=0，无论落在哪个梯队）行尾带 ⚑；已标记的可点标签取消
+  const wrongCtl = t => t.wrong
+    ? `<span class="fwrong" title="已标记误抓，点击取消" onclick="markWrong(${t.id},false,event)">误抓</span>`
+    : (!t.related ? `<span class="fbtn" title="标记为 AI 误抓" onclick="markWrong(${t.id},true,event)">⚑ 误抓</span>` : "");
+  const wontCtl = t => `<span class="fbtn" title="不予处理：从行动清单移出" onclick="markWontdo(${t.id},true,event)">⊘</span>`;
+  const row = t => `<div class="frow${t.wrong?" iswrong":""}" onclick="showDetail(${t.id})">
+      <span class="badge b-${t.type}">${TYPE_ZH[t.type]||t.type}</span><span class="tid">#${t.id}</span>
+      <span class="fsum" title="${esc(t.summary)}">${esc(t.summary)}</span>${newTag(t)}${ageTag(t)}${wrongCtl(t)}${wontCtl(t)}</div>`;
+  const TIERS = [
+    {list:t1, bar:"#dc2626", t:"一 · 马上处理", d:"我的 BUG，可能在阻塞别人"},
+    {list:t2, bar:"#ea580c", t:"二 · 该决策了", d:"挂起 ≥14 天：推进 / 催 / 关闭 / 不予处理（⊘）"},
+    {list:t3, bar:"#3b82f6", t:"三 · 正常推进", d:"我的其余未完结，越挂久越靠前"},
+    {list:t4, bar:"#a1a1a6", t:"四 · 别人的动态", d:"其他团队事项（⚑ = 标记 AI 误抓）", fold:!T4OPEN, isT4:true},
+  ];
+  focusWrap.innerHTML = TIERS.map(x=>`
+    <div class="tier${x.fold?" fold":""}">
+      <div class="th"${x.isT4?` onclick="toggleT4()" style="cursor:pointer"`:""}>
+        <span class="bar" style="background:${x.bar}"></span>
+        <span class="t">${x.isT4?(T4OPEN?"▾ ":"▸ "):""}${x.t}</span><span class="d">${x.d}</span>
+        <span class="n">${x.list.length}</span></div>
+      <div class="tbody">${x.list.map(row).join("") || '<div class="empty">无</div>'}</div>
+    </div>`).join("")
+    + `<div class="fnote">排序规则：我的 BUG → 挂起≥14天 → 我的其余 → 别人的；梯队内按挂起天数降序。此处为全局视角，不受下方筛选影响。⊘ = 不予处理（移入对应视图可反悔）。</div>`;
+}
+function toggleT4(){ T4OPEN = !T4OPEN; renderFocus(); }
+async function markWrong(id, val, ev){
+  if(ev) ev.stopPropagation();
+  await fetch(`/api/task/${id}/wrong`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({wrong:val})});
+  await load();
+  if(detail.classList.contains("open")) showDetail(CUR_ID);
+}
+async function markWontdo(id, val, ev){
+  if(ev) ev.stopPropagation();
+  await fetch(`/api/task/${id}/wontdo`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({wontdo:val})});
+  await load();
+  if(detail.classList.contains("open")) showDetail(CUR_ID);
+}
+function toggleDoneCol(col){ col.classList.toggle("exp"); doneArrow.textContent = col.classList.contains("exp") ? "▾" : "▸"; }
+
+function cardHTML(t){
+  const d = days(t.first_seen);
+  const age = t.stage==="done" ? "" : `<span class="${d>=30?"a30":d>=14?"a14":d>=3?"a3":""}">挂起${d}天</span>`;
+  const pd = t.project_id!=null ? `<span class="sq" title="${esc(t.project_name)}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${t.project_color};vertical-align:middle;cursor:pointer" onclick="event.stopPropagation();setProj(${t.project_id})"></span> ` : "";
+  const wdTag = t.wontdo ? `<span class="badge b-neutral">不予处理</span>` : "";
+  return `<div class="card${t.related?"":" other"}${t.wontdo?" wont":""}" draggable="true" data-id="${t.id}" style="border-left-color:${t.type==="bug"?"#ef4444":t.type==="requirement"?"#3b82f6":t.type==="todo"?"#f59e0b":"#0d9488"}">
+    <div class="r1"><input type="checkbox" class="ck" ${SEL.has(t.id)?"checked":""}><span class="badge b-${t.type}">${TYPE_ZH[t.type]||t.type}</span>${t.priority==="high"?"<span class='pri' title='高优先级'></span>":""}${wdTag}<span class="tid">#${t.id}</span>${pd}</div>
+    <div class="sum">${esc(t.summary)}</div>
+    <div class="meta"><span>${esc(t.proposer||"—")} ${t.first_seen}</span>${age}</div>
+  </div>`;
+}
+document.querySelectorAll(".col").forEach(col=>{
+  col.ondragover = e => { e.preventDefault(); col.classList.add("dragover"); };
+  col.ondragleave = () => col.classList.remove("dragover");
+  col.ondrop = async e => {
+    e.preventDefault(); col.classList.remove("dragover");
+    const id = e.dataTransfer.getData("id");
+    const stage = col.dataset.stage;
+    await fetch(`/api/task/${id}/stage`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({stage})});
+    load();
+  };
+});
+async function showDetail(id){
+  CUR_ID = id;
+  const r = await (await fetch("/api/task/"+id)).json();
+  const t = r.task, ev = r.evidence;
+  dBadges.innerHTML = `<span class="badge b-${t.type}">${TYPE_ZH[t.type]||t.type}</span> <span class="tid">#${t.id}</span>` +
+    (t.related?"":` <span class="badge b-neutral">其他团队</span>`);
+  dSummary.innerHTML = esc(t.summary) + `<span class="pen" title="修改标题" onclick="editSummary()">✎</span>`;
+  document.querySelectorAll(".stage-btns button").forEach(b=>{
+    b.classList.toggle("cur", b.textContent==="未开始"&&t.stage==="todo" || b.textContent==="进行中"&&t.stage==="doing" || b.textContent==="已完成"&&t.stage==="done");
+  });
+  const doneD = t.done_date || (t.updated_at||"").slice(0,10);
+  const dur = t.status==="done"
+    ? `完成耗时 <b class="alert">${Math.max(0, Math.round((new Date(doneD)-new Date(t.first_seen))/864e5))} 天</b>（${t.first_seen} → ${doneD}）`
+    : `已挂起 <b class="alert">${days(t.first_seen)} 天</b>`;
+  dBody.innerHTML = `
+    <div class="kv">
+      <span class="k">提出人</span><span class="v">${esc(ev.length?ev[0].speaker:"—")}</span>
+      <span class="k">提出时间</span><span class="v">${esc(ev.length?ev[0].msg_time:t.first_seen)}</span>
+      <span class="k">状态</span><span class="v">${t.stage==="done"?"已完成":t.stage==="doing"?"进行中":"未开始"} ${dur}${t.stage==="done"?` <span class="pen" title="修改完结日期" onclick="openDModal('${t.done_date||today}','修改完结日期')">✎</span>`:""}</span>
+      <span class="k">优先级</span><span class="v">${t.priority==="high" ? "<span class='pri'></span> 高" : " 普通"}</span>
+      <span class="k">误抓标记</span><span class="v">${t.wrong?'<b style="color:#b91c1c">已标记误抓</b>':"未标记"}<button class="wbtn" onclick="markWrong(${CUR_ID},${t.wrong?0:1})">${t.wrong?"取消标记":"标记误抓"}</button></span>
+      <span class="k">不予处理</span><span class="v">${t.wontdo?'<b style="color:#b45309">已标记不予处理</b>':"否"}<button class="wbtn" onclick="markWontdo(${CUR_ID},${t.wontdo?0:1})">${t.wontdo?"取消（回到行动清单）":"标记不予处理"}</button></span>
+      <span class="k">下一拍</span><span class="v" id="planVal">${planLine(t)}<button class="wbtn" title="设/改 等谁·下一步·该看日" onclick="editPlan()">✎ 设/改</button></span>
+      <span class="k">项目</span>${projRowHTML(t)}
+      <span class="k">首次/最近</span><span class="v">${t.first_seen} / ${t.last_seen}</span>
+    </div>
+    ${t.detail?`<div style="font-size:13px;background:var(--paper-2);border-radius:4px;padding:12px;line-height:1.6;margin-bottom:8px">${esc(t.detail)}</div>`:""}
+    <div class="tl-title">相关对话原话（${ev.length} 条，可复制到微信搜索追溯）</div>
+    <div class="tl">${ev.map(e=>`
+      <div class="ev"><div class="who"><b>${esc(e.speaker)}</b> · ${esc(e.msg_time)} · ${esc(e.session_name)}</div>
+      <div class="txt">${esc(e.quote)}</div></div>`).join("") || '<div class="empty">无</div>'}</div>`;
+  detail.classList.add("open");
+}
+async function setStage(stage){
+  if(!CUR_ID) return;
+  if(stage==="done"){
+    const t = TASKS.find(x=>x.id===CUR_ID);
+    if(t && t.stage==="done") return;  // 已完结，再点无操作（改日期走状态行的 ✎）
+    openDModal(today, "选择完结日期（默认今天）");
+    return;
+  }
+  await postStage(stage);
+}
+async function postStage(stage, doneDate){
+  const body = {stage};
+  if(doneDate) body.done_date = doneDate;
+  await fetch(`/api/task/${CUR_ID}/stage`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  load();
+  showDetail(CUR_ID);
+}
+/* ===== 完结日期弹层：默认当天，允许改成实际完结日期 ===== */
+function openDModal(d, title){
+  document.getElementById("dDateInput").value = d || today;
+  document.getElementById("dmodalTitle").textContent = title || "选择完结日期";
+  document.getElementById("dmask").classList.add("open");
+  document.getElementById("dmodal").classList.add("open");
+  document.getElementById("dDateInput").focus();
+}
+function closeDModal(){
+  document.getElementById("dmask").classList.remove("open");
+  document.getElementById("dmodal").classList.remove("open");
+  SNOOZE_ID = null;  // 顺延/完结共用此弹层，关闭即复位
+}
+async function submitDoneDate(){
+  const v = document.getElementById("dDateInput").value;
+  if(!v){ alert(SNOOZE_ID ? "请选择顺延日期" : "请选择完结日期"); return; }
+  const sid = SNOOZE_ID;
+  closeDModal();
+  if(sid){  // 顺延：只改"该看日"，不动状态
+    await fetch(`/api/task/${sid}/plan`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({due_date:v})});
+    await load();
+    if(detail.classList.contains("open") && CUR_ID) showDetail(CUR_ID);
+    return;
+  }
+  await postStage("done", v);
+}
+/* ===== 标题编辑：✎ 进入编辑，Enter/保存提交，Esc 取消 ===== */
+function editSummary(){
+  if(!CUR_ID) return;
+  const cur = TASKS.find(t=>t.id===CUR_ID);
+  if(!cur) return;
+  dSummary.innerHTML = `<div class="edit-sum">
+    <input id="sumInput" value="${esc(cur.summary).replace(/"/g,"&quot;")}" maxlength="200">
+    <button class="save" onclick="saveSummary()">保存</button>
+    <button class="cancel" onclick="cancelSummary()">取消</button>
+  </div>`;
+  const inp = document.getElementById("sumInput");
+  inp.focus(); inp.select();
+  inp.onkeydown = e => {
+    if(e.key==="Enter") saveSummary();
+    if(e.key==="Escape") cancelSummary();
+  };
+}
+async function saveSummary(){
+  const v = document.getElementById("sumInput").value.trim();
+  if(!v){ alert("标题不能为空"); return; }
+  const r = await fetch(`/api/task/${CUR_ID}/summary`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({summary:v})});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"保存失败"); return; }
+  await load(); showDetail(CUR_ID);
+}
+function cancelSummary(){ showDetail(CUR_ID); }
+/* ===== 删除任务：红色按钮 + confirm，连证据一起删 ===== */
+async function delTask(){
+  if(!CUR_ID) return;
+  const t = TASKS.find(x=>x.id===CUR_ID);
+  if(!confirm(`删除 #${CUR_ID}「${t?t.summary:""}」？\n任务和它的对话证据会一起删除，不可恢复。`)) return;
+  const r = await fetch("/api/task/"+CUR_ID, {method:"DELETE"});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"删除失败"); return; }
+  closeDetail();
+  CUR_ID = null;
+  load();
+}
+function closeDetail(){ detail.classList.remove("open"); }
+
+/* ===== 下一拍三格（等谁/下一步/该看日）：展示 + 行内编辑 ===== */
+function planLine(t){
+  if(!t.waiting_on && !t.next_action && !t.due_date) return "未设";
+  const parts = [];
+  parts.push(`等 <b>${esc(t.waiting_on||"—")}</b>`);
+  if(t.next_action) parts.push(esc(t.next_action));
+  if(t.due_date) parts.push(`<span class="${t.due_date<today?"a30":""}">${t.due_date<today?"逾期 ":""}${t.due_date.slice(5)} 该看</span>`);
+  if(t.last_nudge) parts.push(`上次戳 ${t.last_nudge.slice(5)}`);
+  return parts.join(" · ");
+}
+function editPlan(){
+  const t = TASKS.find(x=>x.id===CUR_ID); if(!t) return;
+  const v = document.getElementById("planVal");
+  v.innerHTML = `<span class="plan-edit">
+    <input id="pWait" placeholder="等谁（如：张工 / 我）" value="${esc(t.waiting_on||"")}" maxlength="30">
+    <input id="pNext" placeholder="下一步一句话" value="${esc(t.next_action||"")}" maxlength="60">
+    <input type="date" id="pDue" value="${t.due_date||""}">
+    <button class="wbtn" onclick="savePlan()">存</button>
+    <button class="wbtn" onclick="showDetail(CUR_ID)">取消</button></span>`;
+  const inp = document.getElementById("pWait"); inp.focus(); inp.select();
+  [inp, document.getElementById("pNext")].forEach(x=>x.onkeydown = e => {
+    if(e.key==="Enter") savePlan();
+    if(e.key==="Escape") showDetail(CUR_ID);
+  });
+}
+async function savePlan(){
+  const body = {waiting_on: document.getElementById("pWait").value.trim(),
+                next_action: document.getElementById("pNext").value.trim(),
+                due_date: document.getElementById("pDue").value};
+  await fetch(`/api/task/${CUR_ID}/plan`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  await load(); showDetail(CUR_ID);
+}
+
+/* ===== 单条归类：详情面板项目行 ===== */
+function projRowHTML(t){
+  const cur = t.project_id!=null ? `<span class="sq" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${t.project_color};vertical-align:middle"></span> ${esc(t.project_name)}${isArchived(t.project_id)?"（已归档）":""}</span>` : "未分类";
+  const opts = `<option value="">未分类</option>` + PROJECTS.filter(p=>!p.archived).map(p=>`<option value="${p.id}" ${String(t.project_id)===String(p.id)?"selected":""}>${esc(p.name)}</option>`).join("");
+  return `<span class="v">${cur} <select onchange="assignOne(${t.id}, this.value)" style="padding:2px 6px;border:1px solid var(--hairline-2);border-radius:4px;font-size:12px">${opts}</select></span>`;
+}
+async function assignOne(id, pid){
+  await fetch("/api/tasks/assign", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({ids:[id], project_id: pid?+pid:null})});
+  load();
+}
+
+/* ===== 项目管理弹层 ===== */
+let ARC_OPEN = false;
+function openPModal(){ renderPRows(); pmask.classList.add("open"); pmodal.classList.add("open"); }
+function closePModal(){ pmask.classList.remove("open"); pmodal.classList.remove("open"); }
+function toggleArcList(){ ARC_OPEN = !ARC_OPEN; renderPRows(); }
+function renderPRows(){
+  const tops = PROJECTS.filter(p=>p.parent_id==null);
+  // 合法移动目标：大项 或 类别（depth≤2，排除自己）
+  const moveTargets = p => {
+    const out = [];
+    tops.filter(t=>t.id!==p.id && String(t.id)!==String(p.parent_id)).forEach(t=>{
+      out.push({id:t.id, label:esc(t.name)});
+      if(!PROJECTS.some(x=>String(x.parent_id)===String(t.id) && x.id===p.id))
+        childProjs(t.id).filter(c=>c.id!==p.id && String(c.id)!==String(p.parent_id))
+          .forEach(c=>out.push({id:c.id, label:`${esc(t.name)} / ${esc(c.name)}`}));
+    });
+    return out;
+  };
+  const rowHTML = (p, depth) => `
+    <div class="prow d${depth}${p.archived?" archived":""}" data-pid="${p.id}" ${p.archived?`title="归档于 ${(p.archived||"").slice(0,10)}"`:""}>
+      <span class="indent">${depth===0?"":depth===1?"↳":"·"}</span>
+      <input type="color" value="${p.color}" ${p.archived?"disabled":""} onchange="updProject(${p.id}, this.parentElement)">
+      <input type="text" value="${esc(p.name)}" ${p.archived?"disabled":""}>
+      ${depth>0&&!p.archived?`<select class="pmove" title="移动归属" onchange="moveProject(${p.id}, this.value)">
+        <option value="">移动到…</option>
+        ${moveTargets(p).map(x=>`<option value="${x.id}">${x.label}</option>`).join("")}
+      </select>`:""}
+      <button class="op" onclick="updProject(${p.id}, this.parentElement)">存</button>
+      ${p.archived
+        ? `<button class="op" onclick="archiveProject(${p.id}, null, 0)">复</button>`
+        : `<button class="op arc" title="归档：项目完结后收起，任务保留可查" onclick="archiveProject(${p.id}, '${esc(p.name)}', ${p.open_count})">归</button>`}
+      <button class="op del" onclick="delProject(${p.id}, '${esc(p.name)}')">删</button>
+    </div>`;
+  let html = "";
+  tops.forEach(t=>{
+    html += rowHTML(t, 0);
+    childProjs(t.id).forEach(c=>{
+      html += rowHTML(c, 1);
+      childProjs(c.id).forEach(s=>html += rowHTML(s, 2));
+    });
+  });
+  if(!html) html = '<div class="hint" style="padding:8px 0">还没有项目，下面建一个</div>';
+  const archived = PROJECTS.filter(p=>p.archived);
+  if(archived.length){
+    html += `<div class="arc-h" onclick="toggleArcList()">${ARC_OPEN?"▼":"▸"} 已归档 ${archived.length} 个（点击${ARC_OPEN?"收起":"展开"}）</div>`;
+    if(ARC_OPEN) html += archived.map(p=>{
+      const t = topPathOf(p);
+      return rowHTML(p, t.length-1);
+    }).join("");
+  }
+  prows.innerHTML = html;
+  // 新增行：归属（作为大项 / 作为某大项下类别 / 作为某类别下功能项目）
+  const keep = pNewParent.value;
+  pNewParent.innerHTML = `<option value="">作为大项</option>`
+    + tops.filter(t=>!t.archived).flatMap(t=>{
+      const catOpt = [`<option value="${t.id}">作为「${esc(t.name)}」下类别</option>`];
+      const leafOpts = childProjs(t.id).filter(c=>!c.archived)
+        .map(c=>`<option value="${c.id}">作为「${esc(t.name)} / ${esc(c.name)}」下功能项目</option>`).join("");
+      return catOpt + (leafOpts?[leafOpts]:[]);
+    }).join("");
+  if([...pNewParent.options].some(o=>o.value===keep)) pNewParent.value = keep;
+}
+function topPathOf(p){ // 自己→…→大项 的路径（用于归档区缩进层级）
+  const path = [p];
+  let c = p;
+  while(c.parent_id!=null){
+    c = PROJECTS.find(x=>String(x.id)===String(c.parent_id)) || null;
+    if(!c) break;
+    path.unshift(c);
+  }
+  return path;
+}
+async function moveProject(pid, val){
+  if(!val) return;
+  const p = PROJECTS.find(x=>String(x.id)===String(pid));
+  if(!p) return;
+  const r = await fetch("/api/project/"+pid, {method:"PUT", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name:p.name, parent_id:+val})});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"移动失败"); return; }
+  await load(); renderPRows();
+}
+async function archiveProject(pid, name, openCount){
+  if(name !== null){
+    let msg = `归档项目「${name}」？\n归档后从筛选条收起、不能再归类，任务和证据保留可查，可随时恢复。`;
+    if(openCount > 0) msg = `⚠ 该项目下还有 ${openCount} 条未完成任务！\n\n` + msg;
+    if(!confirm(msg)) return;
+  }
+  const r = await fetch(`/api/project/${pid}/archive`, {method:"PUT", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({archived: name !== null})});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"操作失败"); return; }
+  if(name !== null && String(CUR_PROJ)===String(pid)) CUR_PROJ = "all";
+  await load(); renderPRows();
+}
+async function addProject(){
+  const name = pNewName.value.trim();
+  if(!name) return;
+  const parent_id = pNewParent.value ? +pNewParent.value : null;
+  const r = await fetch("/api/projects", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name, parent_id})});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"创建失败"); return; }
+  pNewName.value = "";
+  await load(); renderPRows();
+}
+async function updProject(pid, row){
+  const name = row.querySelector('input[type=text]').value.trim();
+  const color = row.querySelector('input[type=color]').value;
+  if(!name) return;
+  const r = await fetch("/api/project/"+pid, {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name, color})});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"保存失败"); return; }
+  await load(); renderPRows();
+}
+async function delProject(pid, name){
+  if(!confirm(`删除项目「${name}」？其下任务会回到未分类，任务本身不删。`)) return;
+  const r = await fetch("/api/project/"+pid, {method:"DELETE"});
+  if(!r.ok){ const e = await r.json(); alert(e.error||"删除失败"); return; }
+  if(String(CUR_PROJ)===String(pid)) CUR_PROJ = "all";
+  await load(); renderPRows();
+}
+
+/* ===== 批量归类 ===== */
+function toggleBatch(on){
+  BATCH = on===false ? false : !BATCH;
+  if(!BATCH){ SEL.clear(); batchbar.classList.remove("open"); btnBatch.classList.remove("on"); }
+  else {
+    bProj.innerHTML = `<option value="">未分类</option>`
+      + PROJECTS.filter(p=>p.parent_id==null).map(t=>{
+        // 可归目标：叶子功能项目（按"大项 / 类别"路径分组）+ 无子结构的大项自身
+        const cats = childProjs(t.id).filter(c=>!c.archived);
+        if(!cats.length) return t.archived ? "" : `<optgroup label="${esc(t.name)}"><option value="${t.id}">${esc(t.name)}（直挂）</option></optgroup>`;
+        return `<optgroup label="${esc(t.name)}">` + cats.filter(c=>!c.archived).map(c=>{
+          const leafs = childProjs(c.id).filter(s=>!s.archived);
+          return leafs.length
+            ? leafs.map(s=>`<option value="${s.id}">${esc(c.name)} / ${esc(s.name)}</option>`).join("")
+            : `<option value="${c.id}">${esc(c.name)}（直挂）</option>`;
+        }).join("") + `</optgroup>`;
+      }).join("");
+    bCnt.textContent = "已选 0 条";
+    batchbar.classList.add("open"); btnBatch.classList.add("on");
+  }
+  document.body.classList.toggle("batch", BATCH);
+  render();
+}
+async function batchAssign(){
+  if(!SEL.size){ alert("先勾选卡片"); return; }
+  const pid = bProj.value;
+  await fetch("/api/tasks/assign", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({ids:[...SEL], project_id: pid?+pid:null})});
+  toggleBatch(false);
+  load();
+}
+
+[fScope,fType,fSearch].forEach(el=>el.addEventListener("input", render));
+fSearch.addEventListener("keydown", e=>{ if(e.key==="Escape") fSearch.value="", render(); });
+document.addEventListener("keydown", e=>{ if(e.key==="Escape" && BATCH) toggleBatch(false); });
+document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeDModal(); });
+load();
+if(location.hash==="#review") setView("review");
+rpApplyHash();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

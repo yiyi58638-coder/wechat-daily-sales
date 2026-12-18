@@ -1,0 +1,4 @@
+pycryptodome>=3.20
+requests>=2.31
+zstandard>=0.22
+wechatauto-replica>=0.6
